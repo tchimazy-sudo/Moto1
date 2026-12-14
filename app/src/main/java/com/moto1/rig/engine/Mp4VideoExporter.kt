@@ -70,14 +70,31 @@ object Mp4VideoExporter {
     }
 
     onProgress(0.96f)
+    val persistentDir = File(context.filesDir, "exports").apply { mkdirs() }
+    val persistentFile = File(persistentDir, fileName)
+    runCatching { cacheFile.copyTo(persistentFile, overwrite = true) }
     val (downloadsPath, mediaUri) = saveToDownloadsMoto1(context, cacheFile, fileName)
     onProgress(1.0f)
 
     return Mp4ExportResult(
-      cacheFile = cacheFile,
+      cacheFile = if (persistentFile.exists()) persistentFile else cacheFile,
       downloadsDisplayPath = downloadsPath,
       mediaStoreUri = mediaUri,
     )
+  }
+
+  fun renderThumbnailBitmap(
+    project: RigProject,
+    targetWidth: Int = 160,
+    targetHeight: Int = 120,
+  ): Bitmap {
+    val bmp = Bitmap.createBitmap(targetWidth, targetHeight, Bitmap.Config.ARGB_8888)
+    val canvas = Canvas(bmp)
+    canvas.save()
+    canvas.scale(targetWidth / WIDTH.toFloat(), targetHeight / HEIGHT.toFloat())
+    drawProjectFrame(canvas, project, 0)
+    canvas.restore()
+    return bmp
   }
 
   private class CancelledException : RuntimeException("MP4 export cancelled")
@@ -385,9 +402,9 @@ object Mp4VideoExporter {
     }
   }
 
-  private fun saveToDownloadsMoto1(
+  fun saveToDownloadsMoto1(
     context: Context,
-    cacheFile: File,
+    sourceFile: File,
     fileName: String,
   ): Pair<String, Uri?> {
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -403,7 +420,7 @@ object Mp4VideoExporter {
       if (uri != null) {
         try {
           resolver.openOutputStream(uri)?.use { out ->
-            FileInputStream(cacheFile).use { input ->
+            FileInputStream(sourceFile).use { input ->
               input.copyTo(out)
             }
           }
@@ -419,7 +436,7 @@ object Mp4VideoExporter {
 
     val fallbackDir = File(context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS), "MOTO1").apply { mkdirs() }
     val dest = File(fallbackDir, fileName)
-    cacheFile.copyTo(dest, overwrite = true)
+    sourceFile.copyTo(dest, overwrite = true)
     return "Downloads/MOTO1/$fileName" to null
   }
 }

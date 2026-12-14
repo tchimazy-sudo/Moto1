@@ -76,6 +76,8 @@ fun BottomTimeline(
   onToggleBoneTrack: () -> Unit,
   onResetPlayback: () -> Unit,
   onSeekTo: (Int) -> Unit,
+  onOpenWhatsNew: () -> Unit,
+  onCheckForUpdate: () -> Unit,
 ) {
   val durationMs = state.project.durationMs.coerceAtLeast(200)
   val currentSec = String.format(Locale.US, "%.2fs", state.currentTimeMs / 1000f)
@@ -288,6 +290,52 @@ fun BottomTimeline(
             close()
           }
         drawPath(path = headPath, color = StudioRed)
+      }
+    }
+
+    // Version Status Strip
+    Row(
+      modifier =
+        Modifier
+          .fillMaxWidth()
+          .background(Color(0xFF141416))
+          .border(0.5.dp, StudioBorder)
+          .padding(horizontal = 8.dp, vertical = 4.dp),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(5.dp),
+    ) {
+      Text(
+        text = "Toonzi v1.0.0 by Tinotenda Arthur Chimhawi",
+        color = StudioMuted,
+        fontSize = 9.5.sp,
+        lineHeight = 11.sp,
+        maxLines = 2,
+        fontWeight = FontWeight.Medium,
+        modifier = Modifier.weight(1f).testTag("bottom_version_text"),
+      )
+      Box(
+        modifier =
+          Modifier
+            .clip(RoundedCornerShape(6.dp))
+            .background(StudioElevated)
+            .border(1.dp, StudioBorder, RoundedCornerShape(6.dp))
+            .clickable(onClick = onOpenWhatsNew)
+            .padding(horizontal = 7.dp, vertical = 3.dp)
+            .testTag("bottom_whats_new_button"),
+      ) {
+        Text("What's New", color = StudioYellow, fontSize = 9.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+      }
+      Box(
+        modifier =
+          Modifier
+            .clip(RoundedCornerShape(6.dp))
+            .background(StudioTealMuted)
+            .border(1.dp, StudioTeal, RoundedCornerShape(6.dp))
+            .clickable(onClick = onCheckForUpdate)
+            .padding(horizontal = 7.dp, vertical = 3.dp)
+            .testTag("bottom_check_update_button"),
+      ) {
+        Text("Check for Update", color = StudioTeal, fontSize = 9.sp, fontWeight = FontWeight.Bold, maxLines = 1)
       }
     }
   }

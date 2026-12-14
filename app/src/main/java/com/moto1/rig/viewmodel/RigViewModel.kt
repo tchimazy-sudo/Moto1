@@ -8,28 +8,47 @@ import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.core.content.FileProvider
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import android.media.AudioManager
+import android.media.ToneGenerator
+import com.moto1.rig.engine.BodyPresetGenerator
+import com.moto1.rig.engine.LeaderboardSnapshot
 import com.moto1.rig.engine.Mp4VideoExporter
 import com.moto1.rig.engine.ProjectSerializer
 import com.moto1.rig.engine.ReferencePhotoLoader
 import com.moto1.rig.engine.SwitchPresets
+import com.moto1.rig.engine.ToonziPureLogic
+import com.moto1.rig.engine.ToonziStore
 import com.moto1.rig.engine.VectorMath
+import com.moto1.rig.model.AchievementStatus
 import com.moto1.rig.model.ActiveTool
+import com.moto1.rig.model.AppLanguage
+import com.moto1.rig.model.AppSettings
+import com.moto1.rig.model.BodyPresetType
+import com.moto1.rig.model.BodyProportions
 import com.moto1.rig.model.Bone
 import com.moto1.rig.model.BonePose
 import com.moto1.rig.model.ColorTarget
+import com.moto1.rig.model.DailyChallengeInfo
 import com.moto1.rig.model.EditorMode
 import com.moto1.rig.model.EraserTarget
+import com.moto1.rig.model.ExportHistoryEntry
 import com.moto1.rig.model.Keyframe
+import com.moto1.rig.model.LeaderboardFilter
 import com.moto1.rig.model.PointMode
 import com.moto1.rig.model.ProjectSnapshot
 import com.moto1.rig.model.ResolvedBone
 import com.moto1.rig.model.RigProject
+import com.moto1.rig.model.SavedBodyTemplate
+import com.moto1.rig.model.SavedProjectMeta
 import com.moto1.rig.model.SwitchLayerGroup
 import com.moto1.rig.model.SwitchVariant
+import com.moto1.rig.model.UserProfile
 import com.moto1.rig.model.Vec2
 import com.moto1.rig.model.VectorPoint
 import com.moto1.rig.model.VectorShapeLayer
+import java.io.File
 import kotlin.math.abs
+import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
@@ -93,11 +112,34 @@ data class RigUiState(
   val shapePreview: ShapePreview? = null,
   val statusMessage: String? = null,
   val savedProjects: List<RigProject> = emptyList(),
+  val savedProjectsMeta: List<SavedProjectMeta> = emptyList(),
   val referencePhotoBitmap: ImageBitmap? = null,
   val isReferencePhotoSheetOpen: Boolean = false,
   val isReferencePhotoSelected: Boolean = false,
   val isRenderingMp4: Boolean = false,
   val mp4RenderProgress: Float = 0f,
+  val userProfile: UserProfile = UserProfile(),
+  val appSettings: AppSettings = AppSettings(),
+  val leaderboardFilter: LeaderboardFilter = LeaderboardFilter.TODAY,
+  val leaderboardSnapshot: LeaderboardSnapshot =
+    ToonziPureLogic.buildLeaderboard(LeaderboardFilter.TODAY, UserProfile(), emptyMap(), emptySet()),
+  val selectedBodyPreset: BodyPresetType = BodyPresetType.HUMAN,
+  val bodyProportions: BodyProportions = BodyProportions(),
+  val savedBodies: List<SavedBodyTemplate> = emptyList(),
+  val exportHistory: List<ExportHistoryEntry> = emptyList(),
+  val dailyChallenge: DailyChallengeInfo =
+    ToonziPureLogic.challengeForDate("2026-12-14", 348, emptySet()),
+  val achievements: List<AchievementStatus> = emptyList(),
+  val isLeaderboardOpen: Boolean = false,
+  val isBodyLibraryOpen: Boolean = false,
+  val isExportHistoryOpen: Boolean = false,
+  val isDailyChallengeOpen: Boolean = false,
+  val isAchievementsOpen: Boolean = false,
+  val isSettingsOpen: Boolean = false,
+  val isProfileOpen: Boolean = false,
+  val isAboutOpen: Boolean = false,
+  val isWhatsNewOpen: Boolean = false,
+  val isUpdateDialogOpen: Boolean = false,
 )
 
 class RigViewModel(application: Application) : AndroidViewModel(application) {
@@ -110,8 +152,36 @@ class RigViewModel(application: Application) : AndroidViewModel(application) {
   private val _uiState = MutableStateFlow(createInitialState())
   val uiState: StateFlow<RigUiState> = _uiState.asStateFlow()
 
+  init {
+    viewModelScope.launch {
+      while (true) {
+        delay(35_000L)
+        val s = _uiState.value
+        if (s.appSettings.autoSaveEnabled && (s.project.layers.isNotEmpty() || s.project.bones.isNotEmpty() || s.project.keyframes.size > 1)) {
+          ProjectSerializer.saveProjectLocally(getApplication(), s.project)
+          refreshProjectsAndAchievements()
+        }
+      }
+    }
+  }
+
   private fun createInitialState(): RigUiState {
+    val ctx = getApplication<Application>()
     val project = createStarterProject()
+    val profile = ToonziStore.loadProfile(ctx)
+    val settings = ToonziStore.loadSettings(ctx)
+    val projectsMeta = ProjectSerializer.listSavedProjectsWithMeta(ctx)
+    val bodies = ToonziStore.loadSavedBodies(ctx)
+    val exports = ToonziStore.loadExportHistory(ctx)
+    val challenge = ToonziStore.loadDailyChallenge(ctx)
+    val likedIds = ToonziStore.loadLikedIds(ctx)
+    val likeDeltas = ToonziStore.loadLikeDeltas(ctx)
+    val effectiveProfile = profile.copy(totalAnimations = max(profile.totalAnimations, projectsMeta.size.coerceAtLeast(1)))
+    val lb = ToonziPureLogic.buildLeaderboard(LeaderboardFilter.TODAY, effectiveProfile, likeDeltas, likedIds)
+    val allTimeLb = ToonziPureLogic.buildLeaderboard(LeaderboardFilter.ALL_TIME, effectiveProfile, likeDeltas, likedIds)
+    val bestRank = min(lb.myRank, allTimeLb.myRank)
+    val achievements = ToonziStore.loadAchievements(ctx, effectiveProfile.totalAnimations, exports.size, bestRank)
+
     return RigUiState(
       project = project,
       editorMode = EditorMode.ANIMATE,
@@ -119,7 +189,15 @@ class RigViewModel(application: Application) : AndroidViewModel(application) {
       selectedLayerId = project.layers.firstOrNull()?.id,
       selectedBoneId = project.bones.firstOrNull()?.id,
       liveSwitchStates = project.switchGroups.associate { it.id to it.activeVariantId },
-      savedProjects = ProjectSerializer.listSavedProjects(getApplication()),
+      savedProjects = projectsMeta.map { it.project },
+      savedProjectsMeta = projectsMeta,
+      userProfile = effectiveProfile,
+      appSettings = settings,
+      leaderboardSnapshot = lb,
+      savedBodies = bodies,
+      exportHistory = exports,
+      dailyChallenge = challenge,
+      achievements = achievements,
     )
   }
 
@@ -1848,14 +1926,26 @@ class RigViewModel(application: Application) : AndroidViewModel(application) {
   // --- SAVE / LOAD / EXPORT ---
 
   fun saveCurrentProject() {
+    val ctx = getApplication<Application>()
     val s = _uiState.value
-    ProjectSerializer.saveProjectLocally(getApplication(), s.project)
+    val isBrandNewSave = s.savedProjectsMeta.none { it.project.id == s.project.id }
+    ProjectSerializer.saveProjectLocally(ctx, s.project)
+    val meta = ProjectSerializer.listSavedProjectsWithMeta(ctx)
+    val nextTotal =
+      if (isBrandNewSave) max(s.userProfile.totalAnimations + 1, meta.size)
+      else max(s.userProfile.totalAnimations, meta.size)
+    val updatedProfile = s.userProfile.copy(totalAnimations = nextTotal)
+    ToonziStore.saveProfile(ctx, updatedProfile)
+    playUiSound()
     _uiState.update {
       it.copy(
-        savedProjects = ProjectSerializer.listSavedProjects(getApplication()),
+        savedProjects = meta.map { m -> m.project },
+        savedProjectsMeta = meta,
+        userProfile = updatedProfile,
         statusMessage = "Saved '${s.project.name}'",
       )
     }
+    refreshSocialAndAchievements()
   }
 
   fun createNewProject(name: String = "New character") {
@@ -2058,8 +2148,15 @@ class RigViewModel(application: Application) : AndroidViewModel(application) {
   }
 
   fun deleteSavedProject(projectId: String) {
-    ProjectSerializer.deleteSavedProject(getApplication(), projectId)
-    _uiState.update { it.copy(savedProjects = ProjectSerializer.listSavedProjects(getApplication())) }
+    val ctx = getApplication<Application>()
+    ProjectSerializer.deleteSavedProject(ctx, projectId)
+    val meta = ProjectSerializer.listSavedProjectsWithMeta(ctx)
+    _uiState.update {
+      it.copy(
+        savedProjects = meta.map { m -> m.project },
+        savedProjectsMeta = meta,
+      )
+    }
   }
 
   fun exportProjectZipIntent(): Intent {
@@ -2099,6 +2196,18 @@ class RigViewModel(application: Application) : AndroidViewModel(application) {
                 isCancelled = { mp4RenderJob?.isCancelled == true },
               )
             }
+          val entry =
+            ExportHistoryEntry(
+              id = VectorMath.newId(),
+              projectName = projectSnapshot.name,
+              fileName = result.cacheFile.name,
+              filePath = result.cacheFile.absolutePath,
+              downloadsPath = result.downloadsDisplayPath,
+              exportedAtMs = System.currentTimeMillis(),
+              durationMs = projectSnapshot.durationMs,
+              fileSizeBytes = result.cacheFile.length(),
+            )
+          val updatedHistory = ToonziStore.appendExportHistory(ctx, entry)
           val shareUri = FileProvider.getUriForFile(ctx, "${ctx.packageName}.fileprovider", result.cacheFile)
           val shareIntent =
             Intent(Intent.ACTION_SEND).apply {
@@ -2107,13 +2216,16 @@ class RigViewModel(application: Application) : AndroidViewModel(application) {
               putExtra(Intent.EXTRA_SUBJECT, "${projectSnapshot.name} MP4")
               addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
+          playUiSound()
           _uiState.update {
             it.copy(
               isRenderingMp4 = false,
               mp4RenderProgress = 1f,
+              exportHistory = updatedHistory,
               statusMessage = "MP4 saved to ${result.downloadsDisplayPath}",
             )
           }
+          refreshSocialAndAchievements()
           onShareReady(shareIntent)
         } catch (e: kotlinx.coroutines.CancellationException) {
           _uiState.update {
@@ -2135,5 +2247,252 @@ class RigViewModel(application: Application) : AndroidViewModel(application) {
     mp4RenderJob?.cancel()
     mp4RenderJob = null
     _uiState.update { it.copy(isRenderingMp4 = false, mp4RenderProgress = 0f, statusMessage = "MP4 render cancelled") }
+  }
+
+  // --- LEADERBOARD, BODY LIBRARY, CHALLENGE, ACHIEVEMENTS, PROFILE, SETTINGS, VERSION ---
+
+  private fun refreshProjectsAndAchievements() {
+    val ctx = getApplication<Application>()
+    val meta = ProjectSerializer.listSavedProjectsWithMeta(ctx)
+    _uiState.update { it.copy(savedProjects = meta.map { m -> m.project }, savedProjectsMeta = meta) }
+    refreshSocialAndAchievements()
+  }
+
+  private fun refreshSocialAndAchievements() {
+    val ctx = getApplication<Application>()
+    val s = _uiState.value
+    val likedIds = ToonziStore.loadLikedIds(ctx)
+    val likeDeltas = ToonziStore.loadLikeDeltas(ctx)
+    val currentLb = ToonziPureLogic.buildLeaderboard(s.leaderboardFilter, s.userProfile, likeDeltas, likedIds)
+    val allTimeLb = ToonziPureLogic.buildLeaderboard(LeaderboardFilter.ALL_TIME, s.userProfile, likeDeltas, likedIds)
+    val bestRank = min(currentLb.myRank, allTimeLb.myRank)
+    val achievements =
+      ToonziStore.loadAchievements(
+        ctx,
+        totalAnimations = s.userProfile.totalAnimations,
+        exportCount = s.exportHistory.size,
+        bestRank = bestRank,
+      )
+    _uiState.update {
+      it.copy(
+        leaderboardSnapshot = currentLb,
+        achievements = achievements,
+      )
+    }
+  }
+
+  private fun playUiSound() {
+    if (!_uiState.value.appSettings.soundEnabled) return
+    runCatching {
+      val tg = ToneGenerator(AudioManager.STREAM_SYSTEM, 40)
+      tg.startTone(ToneGenerator.TONE_PROP_BEEP, 45)
+      viewModelScope.launch {
+        delay(80L)
+        runCatching { tg.release() }
+      }
+    }
+  }
+
+  fun toggleLeaderboard(open: Boolean? = null) {
+    val next = open ?: !_uiState.value.isLeaderboardOpen
+    _uiState.update { it.copy(isLeaderboardOpen = next) }
+    if (next) refreshSocialAndAchievements()
+  }
+
+  fun setLeaderboardFilter(filter: LeaderboardFilter) {
+    _uiState.update { it.copy(leaderboardFilter = filter) }
+    refreshSocialAndAchievements()
+  }
+
+  fun toggleLeaderboardLike(animatorId: String) {
+    val ctx = getApplication<Application>()
+    ToonziStore.toggleLike(ctx, animatorId)
+    playUiSound()
+    refreshSocialAndAchievements()
+  }
+
+  fun toggleBodyLibrary(open: Boolean? = null) =
+    _uiState.update { it.copy(isBodyLibraryOpen = open ?: !it.isBodyLibraryOpen, isProjectSheetOpen = false) }
+
+  fun selectBodyPreset(preset: BodyPresetType) {
+    val defaultProps =
+      when (preset) {
+        BodyPresetType.CHIBI -> BodyProportions(headScale = 1.25f, torsoScale = 0.85f, armScale = 0.85f, legScale = 0.85f)
+        else -> BodyProportions()
+      }
+    _uiState.update { it.copy(selectedBodyPreset = preset, bodyProportions = defaultProps) }
+  }
+
+  fun updateBodyProportions(proportions: BodyProportions) {
+    _uiState.update { it.copy(bodyProportions = proportions) }
+  }
+
+  fun applySelectedBody() {
+    val s = _uiState.value
+    pushUndoSnapshot()
+    val rig = BodyPresetGenerator.generate(s.selectedBodyPreset, s.bodyProportions)
+    val updatedKfs =
+      if (s.project.keyframes.isEmpty()) listOf(Keyframe(0))
+      else s.project.keyframes
+    _uiState.update {
+      it.copy(
+        project =
+          it.project.copy(
+            layers = rig.layers,
+            bones = rig.bones,
+            keyframes = updatedKfs,
+          ),
+        selectedLayerId = rig.layers.lastOrNull()?.id,
+        selectedBoneId = rig.bones.firstOrNull()?.id,
+        selectedPointId = null,
+        liveBonePoses = VectorMath.interpolateBonePoses(rig.bones, updatedKfs, it.currentTimeMs),
+        showBones = true,
+        isBodyLibraryOpen = false,
+        statusMessage = "Applied ${s.selectedBodyPreset.displayName} body rig",
+      )
+    }
+    playUiSound()
+  }
+
+  fun saveMyBody(customName: String) {
+    val ctx = getApplication<Application>()
+    val s = _uiState.value
+    val entry =
+      SavedBodyTemplate(
+        id = VectorMath.newId(),
+        name = customName.trim().ifBlank { "My ${s.selectedBodyPreset.displayName}" },
+        preset = s.selectedBodyPreset,
+        proportions = s.bodyProportions,
+        savedAtMs = System.currentTimeMillis(),
+      )
+    val next = ToonziStore.saveCustomBody(ctx, entry)
+    playUiSound()
+    _uiState.update { it.copy(savedBodies = next, statusMessage = "Saved '${entry.name}'") }
+  }
+
+  fun loadSavedBody(template: SavedBodyTemplate) {
+    _uiState.update {
+      it.copy(
+        selectedBodyPreset = template.preset,
+        bodyProportions = template.proportions,
+        statusMessage = "Loaded '${template.name}'",
+      )
+    }
+  }
+
+  fun deleteSavedBody(id: String) {
+    val next = ToonziStore.deleteCustomBody(getApplication(), id)
+    _uiState.update { it.copy(savedBodies = next) }
+  }
+
+  fun toggleExportHistory(open: Boolean? = null) =
+    _uiState.update { it.copy(isExportHistoryOpen = open ?: !it.isExportHistoryOpen) }
+
+  fun redownloadExportItem(entry: ExportHistoryEntry, onShareReady: (Intent) -> Unit) {
+    val ctx = getApplication<Application>()
+    val file = File(entry.filePath)
+    if (!file.exists()) {
+      _uiState.update { it.copy(statusMessage = "MP4 file no longer exists on device") }
+      return
+    }
+    val (downloadsPath, _) = Mp4VideoExporter.saveToDownloadsMoto1(ctx, file, entry.fileName)
+    val uri = FileProvider.getUriForFile(ctx, "${ctx.packageName}.fileprovider", file)
+    val shareIntent =
+      Intent(Intent.ACTION_SEND).apply {
+        type = "video/mp4"
+        putExtra(Intent.EXTRA_STREAM, uri)
+        putExtra(Intent.EXTRA_SUBJECT, "${entry.projectName} MP4")
+        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+      }
+    _uiState.update { it.copy(statusMessage = "Saved again to $downloadsPath") }
+    onShareReady(shareIntent)
+  }
+
+  fun deleteExportItem(id: String) {
+    val next = ToonziStore.deleteExportHistoryEntry(getApplication(), id)
+    _uiState.update { it.copy(exportHistory = next) }
+  }
+
+  fun toggleDailyChallenge(open: Boolean? = null) =
+    _uiState.update { it.copy(isDailyChallengeOpen = open ?: !it.isDailyChallengeOpen) }
+
+  fun startDailyChallenge() {
+    val title = _uiState.value.dailyChallenge.title
+    val prompt = _uiState.value.dailyChallenge.prompt
+    createNewProject(name = title)
+    _uiState.update {
+      it.copy(
+        isDailyChallengeOpen = false,
+        statusMessage = "Challenge: $prompt",
+      )
+    }
+  }
+
+  fun toggleDailyChallengeCompleted() {
+    val ctx = getApplication<Application>()
+    val updated = ToonziStore.toggleTodayChallengeCompleted(ctx)
+    val s = _uiState.value
+    val nextProfile =
+      if (updated.completed) s.userProfile.copy(totalAnimations = s.userProfile.totalAnimations + 1)
+      else s.userProfile
+    ToonziStore.saveProfile(ctx, nextProfile)
+    playUiSound()
+    _uiState.update {
+      it.copy(
+        dailyChallenge = updated,
+        userProfile = nextProfile,
+        statusMessage = if (updated.completed) "Daily Challenge completed!" else "Challenge marked incomplete",
+      )
+    }
+    refreshSocialAndAchievements()
+  }
+
+  fun toggleAchievements(open: Boolean? = null) {
+    val next = open ?: !_uiState.value.isAchievementsOpen
+    _uiState.update { it.copy(isAchievementsOpen = next) }
+    if (next) refreshSocialAndAchievements()
+  }
+
+  fun toggleProfile(open: Boolean? = null) =
+    _uiState.update { it.copy(isProfileOpen = open ?: !it.isProfileOpen) }
+
+  fun updateProfile(name: String, avatarId: String, bio: String) {
+    val ctx = getApplication<Application>()
+    val cleanName = name.trim().ifBlank { "Tinotenda Arthur Chimhawi" }
+    val updated =
+      _uiState.value.userProfile.copy(
+        name = cleanName,
+        avatarId = avatarId,
+        bio = bio.trim(),
+      )
+    ToonziStore.saveProfile(ctx, updated)
+    playUiSound()
+    _uiState.update { it.copy(userProfile = updated, statusMessage = "Profile updated") }
+    refreshSocialAndAchievements()
+  }
+
+  fun toggleSettings(open: Boolean? = null) =
+    _uiState.update { it.copy(isSettingsOpen = open ?: !it.isSettingsOpen) }
+
+  fun updateSettings(transform: (AppSettings) -> AppSettings) {
+    val next = transform(_uiState.value.appSettings)
+    ToonziStore.saveSettings(getApplication(), next)
+    _uiState.update { it.copy(appSettings = next) }
+    playUiSound()
+  }
+
+  fun toggleAbout(open: Boolean? = null) =
+    _uiState.update { it.copy(isAboutOpen = open ?: !it.isAboutOpen) }
+
+  fun toggleWhatsNew(open: Boolean? = null) =
+    _uiState.update { it.copy(isWhatsNewOpen = open ?: !it.isWhatsNewOpen) }
+
+  fun toggleUpdateDialog(open: Boolean? = null) =
+    _uiState.update { it.copy(isUpdateDialogOpen = open ?: !it.isUpdateDialogOpen) }
+
+  fun createSupportEmailIntent(): Intent = ToonziStore.createSupportEmailIntent()
+
+  fun showStatusMessage(msg: String) {
+    _uiState.update { it.copy(statusMessage = msg) }
   }
 }

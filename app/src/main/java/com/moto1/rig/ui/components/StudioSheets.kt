@@ -1,5 +1,6 @@
 package com.moto1.rig.ui.components
 
+import android.graphics.BitmapFactory
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -22,6 +23,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AccessibilityNew
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteOutline
@@ -63,12 +65,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import com.moto1.rig.engine.ToonziStore
 import com.example.ui.theme.StudioBorder
 import com.example.ui.theme.StudioElevated
 import com.example.ui.theme.StudioMuted
@@ -854,6 +859,7 @@ fun ReferencePhotoDialog(
 fun ProjectManagerDialog(
   state: RigUiState,
   onDismiss: () -> Unit,
+  onOpenBodyLibrary: () -> Unit,
   onSaveCurrent: () -> Unit,
   onExportMp4: () -> Unit,
   onExportZip: () -> Unit,
@@ -861,21 +867,59 @@ fun ProjectManagerDialog(
   onLoadProject: (RigProject) -> Unit,
   onDeleteProject: (String) -> Unit,
 ) {
-  Dialog(onDismissRequest = onDismiss) {
+  val dc = rememberDialogColors(state.appSettings.isDarkMode)
+  Dialog(
+    onDismissRequest = onDismiss,
+    properties = DialogProperties(usePlatformDefaultWidth = false),
+  ) {
     Column(
       modifier =
         Modifier
-          .fillMaxWidth()
-          .clip(RoundedCornerShape(14.dp))
-          .background(StudioPanel)
-          .border(1.dp, StudioBorder, RoundedCornerShape(14.dp))
-          .padding(14.dp),
+          .fillMaxWidth(0.94f)
+          .clip(RoundedCornerShape(16.dp))
+          .background(dc.panelBg)
+          .border(1.dp, dc.border, RoundedCornerShape(16.dp))
+          .padding(14.dp)
+          .testTag("project_manager_dialog"),
       verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
       Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Text("MOTO 1 Projects", color = StudioText, fontSize = 15.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+        Text("Character & My Projects", color = dc.text, fontSize = 15.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
         IconButton(onClick = onDismiss, modifier = Modifier.size(32.dp)) {
-          Icon(Icons.Filled.Close, contentDescription = "Close", tint = StudioMuted)
+          Icon(Icons.Filled.Close, contentDescription = "Close", tint = dc.muted)
+        }
+      }
+
+      // Character / Projects | Body Library tab switcher
+      Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Box(
+          modifier =
+            Modifier
+              .weight(1f)
+              .clip(RoundedCornerShape(8.dp))
+              .background(StudioTealMuted)
+              .border(1.dp, StudioTeal, RoundedCornerShape(8.dp))
+              .padding(vertical = 7.dp),
+          contentAlignment = Alignment.Center,
+        ) {
+          Text("Character / Projects", color = StudioTeal, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+        }
+        Box(
+          modifier =
+            Modifier
+              .weight(1f)
+              .clip(RoundedCornerShape(8.dp))
+              .background(dc.cardBg)
+              .border(1.dp, dc.border, RoundedCornerShape(8.dp))
+              .clickable(onClick = onOpenBodyLibrary)
+              .padding(vertical = 7.dp)
+              .testTag("tab_switch_to_body"),
+          contentAlignment = Alignment.Center,
+        ) {
+          Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            Icon(Icons.Filled.AccessibilityNew, contentDescription = null, tint = StudioYellow, modifier = Modifier.size(14.dp))
+            Text("Body Library", color = dc.text, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+          }
         }
       }
 
@@ -913,39 +957,79 @@ fun ProjectManagerDialog(
         onClick = onCreateNew,
         modifier = Modifier.fillMaxWidth().testTag("proj_new_button"),
       ) {
-        Icon(Icons.Filled.Add, contentDescription = null, tint = StudioText, modifier = Modifier.size(16.dp))
+        Icon(Icons.Filled.Add, contentDescription = null, tint = dc.text, modifier = Modifier.size(16.dp))
         Spacer(Modifier.width(4.dp))
-        Text("+ New Blank Character", color = StudioText, fontSize = 12.sp)
+        Text("+ New Blank Character", color = dc.text, fontSize = 12.sp)
       }
 
-      HorizontalDivider(color = StudioBorder)
-      Text("Saved Characters", color = StudioMuted, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+      HorizontalDivider(color = dc.border)
+      Text("My Projects (${state.savedProjectsMeta.size})", color = dc.muted, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
 
-      if (state.savedProjects.isEmpty()) {
-        Text("No saved projects yet. Tap Save to store this character.", color = StudioMuted, fontSize = 12.sp)
+      if (state.savedProjectsMeta.isEmpty()) {
+        Text("No saved projects yet. Tap Save to store this character with thumbnail.", color = dc.muted, fontSize = 12.sp)
       } else {
         LazyColumn(
-          modifier = Modifier.fillMaxWidth().heightIn(max = 200.dp),
+          modifier = Modifier.fillMaxWidth().heightIn(max = 230.dp),
           verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-          items(state.savedProjects, key = { it.id }) { proj ->
+          items(state.savedProjectsMeta, key = { it.project.id }) { meta ->
+            val proj = meta.project
+            val thumbBitmap =
+              remember(meta.thumbnailPath, meta.updatedAtMs) {
+                meta.thumbnailPath?.let { path ->
+                  runCatching { BitmapFactory.decodeFile(path)?.asImageBitmap() }.getOrNull()
+                }
+              }
             Row(
               modifier =
                 Modifier
                   .fillMaxWidth()
-                  .clip(RoundedCornerShape(8.dp))
-                  .background(StudioElevated)
+                  .clip(RoundedCornerShape(10.dp))
+                  .background(dc.cardBg)
+                  .border(1.dp, dc.border, RoundedCornerShape(10.dp))
                   .clickable { onLoadProject(proj) }
-                  .padding(horizontal = 10.dp, vertical = 8.dp),
+                  .padding(8.dp)
+                  .testTag("saved_project_${proj.id}"),
               verticalAlignment = Alignment.CenterVertically,
             ) {
-              Icon(Icons.Filled.FolderOpen, contentDescription = null, tint = StudioTeal, modifier = Modifier.size(18.dp))
-              Spacer(Modifier.width(8.dp))
-              Column(modifier = Modifier.weight(1f)) {
-                Text(proj.name, color = StudioText, fontSize = 13.sp, fontWeight = FontWeight.Medium)
-                Text("${proj.layers.size} layers • ${proj.switchGroups.size} switches • ${proj.bones.size} bones", color = StudioMuted, fontSize = 10.sp)
+              Box(
+                modifier =
+                  Modifier
+                    .size(width = 56.dp, height = 42.dp)
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(Color(0xFF0E0E11))
+                    .border(1.dp, dc.border, RoundedCornerShape(6.dp)),
+                contentAlignment = Alignment.Center,
+              ) {
+                if (thumbBitmap != null) {
+                  Image(
+                    bitmap = thumbBitmap,
+                    contentDescription = "${proj.name} thumbnail",
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxWidth(),
+                  )
+                } else {
+                  Icon(Icons.Filled.FolderOpen, contentDescription = null, tint = StudioTeal, modifier = Modifier.size(18.dp))
+                }
               }
-              IconButton(onClick = { onDeleteProject(proj.id) }, modifier = Modifier.size(30.dp)) {
+              Spacer(Modifier.width(9.dp))
+              Column(modifier = Modifier.weight(1f)) {
+                Text(proj.name, color = dc.text, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                Text(
+                  ToonziStore.formatDate(meta.updatedAtMs),
+                  color = StudioTeal,
+                  fontSize = 10.sp,
+                )
+                Text(
+                  "${proj.layers.size} layers • ${proj.bones.size} bones",
+                  color = dc.muted,
+                  fontSize = 10.sp,
+                )
+              }
+              IconButton(
+                onClick = { onDeleteProject(proj.id) },
+                modifier = Modifier.size(30.dp).testTag("delete_project_${proj.id}"),
+              ) {
                 Icon(Icons.Filled.DeleteOutline, contentDescription = "Delete Project", tint = StudioRed, modifier = Modifier.size(16.dp))
               }
             }

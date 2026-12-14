@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -30,6 +31,7 @@ import androidx.compose.material.icons.filled.AutoFixNormal
 import androidx.compose.material.icons.filled.BorderAll
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.EmojiEvents
 import androidx.compose.material.icons.filled.GridOn
 import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.MoreVert
@@ -93,6 +95,14 @@ fun TopStudioBar(
   onNewProject: () -> Unit,
   onToggleMode: () -> Unit,
   onOpenReferencePhoto: () -> Unit,
+  onOpenLeaderboard: () -> Unit,
+  onOpenBodyLibrary: () -> Unit,
+  onOpenExportHistory: () -> Unit,
+  onOpenDailyChallenge: () -> Unit,
+  onOpenAchievements: () -> Unit,
+  onOpenProfile: () -> Unit,
+  onOpenSettings: () -> Unit,
+  onOpenAbout: () -> Unit,
 ) {
   var menuExpanded by remember { mutableStateOf(false) }
 
@@ -100,132 +110,197 @@ fun TopStudioBar(
     modifier =
       Modifier
         .fillMaxWidth()
-        .height(44.dp)
+        .height(46.dp)
         .background(StudioBar)
         .padding(horizontal = 4.dp),
     verticalAlignment = Alignment.CenterVertically,
   ) {
     IconButton(
       onClick = onBackClick,
-      modifier = Modifier.size(40.dp).testTag("top_back_button"),
+      modifier = Modifier.size(36.dp).testTag("top_back_button"),
     ) {
       Icon(
         imageVector = Icons.AutoMirrored.Filled.ArrowBack,
         contentDescription = "Projects",
         tint = StudioText,
-        modifier = Modifier.size(20.dp),
+        modifier = Modifier.size(19.dp),
       )
     }
 
     Text(
       text = state.project.name,
       color = StudioText,
-      fontSize = 14.sp,
+      fontSize = 13.sp,
       fontWeight = FontWeight.SemiBold,
       maxLines = 1,
       overflow = TextOverflow.Ellipsis,
       modifier =
         Modifier
-          .weight(1f)
+          .widthIn(min = 56.dp, max = 96.dp)
           .clip(RoundedCornerShape(6.dp))
           .clickable(onClick = onTitleClick)
-          .padding(horizontal = 6.dp, vertical = 6.dp)
+          .padding(horizontal = 4.dp, vertical = 6.dp)
           .testTag("project_title_button"),
     )
 
-    // Big "Render MP4" button
-    Box(
+    Row(
       modifier =
         Modifier
-          .padding(end = 4.dp)
-          .clip(RoundedCornerShape(7.dp))
-          .background(StudioTeal)
-          .clickable(onClick = onRenderMp4)
-          .padding(horizontal = 8.dp, vertical = 5.dp)
-          .testTag("top_render_mp4_button"),
+          .weight(1f)
+          .horizontalScroll(rememberScrollState()),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-      Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-        Icon(
-          imageVector = Icons.Filled.Movie,
-          contentDescription = "Render MP4",
-          tint = Color(0xFF06201C),
-          modifier = Modifier.size(14.dp),
-        )
+      // Leaderboard Tab in top bar
+      Box(
+        modifier =
+          Modifier
+            .clip(RoundedCornerShape(7.dp))
+            .background(if (state.isLeaderboardOpen) StudioYellow.copy(alpha = 0.22f) else Color(0xFF141416))
+            .border(1.dp, if (state.isLeaderboardOpen) StudioYellow else StudioBorder, RoundedCornerShape(7.dp))
+            .clickable(onClick = onOpenLeaderboard)
+            .padding(horizontal = 7.dp, vertical = 5.dp)
+            .testTag("top_leaderboard_tab"),
+      ) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+          Icon(
+            imageVector = Icons.Filled.EmojiEvents,
+            contentDescription = "Leaderboard",
+            tint = StudioYellow,
+            modifier = Modifier.size(13.dp),
+          )
+          Text(
+            text = "Leaderboard",
+            color = StudioYellow,
+            fontSize = 10.sp,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+          )
+        }
+      }
+
+      // Body Library quick tab next to character/top controls
+      Box(
+        modifier =
+          Modifier
+            .clip(RoundedCornerShape(7.dp))
+            .background(if (state.isBodyLibraryOpen) StudioTealMuted else Color(0xFF141416))
+            .border(1.dp, if (state.isBodyLibraryOpen) StudioTeal else StudioBorder, RoundedCornerShape(7.dp))
+            .clickable(onClick = onOpenBodyLibrary)
+            .padding(horizontal = 7.dp, vertical = 5.dp)
+            .testTag("top_body_tab"),
+      ) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+          Icon(
+            imageVector = Icons.Filled.AccessibilityNew,
+            contentDescription = "Body Library",
+            tint = StudioTeal,
+            modifier = Modifier.size(13.dp),
+          )
+          Text(
+            text = "Body",
+            color = StudioTeal,
+            fontSize = 10.sp,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+          )
+        }
+      }
+
+      // Big "Render MP4" button
+      Box(
+        modifier =
+          Modifier
+            .clip(RoundedCornerShape(7.dp))
+            .background(StudioTeal)
+            .clickable(onClick = onRenderMp4)
+            .padding(horizontal = 8.dp, vertical = 5.dp)
+            .testTag("top_render_mp4_button"),
+      ) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+          Icon(
+            imageVector = Icons.Filled.Movie,
+            contentDescription = "Render MP4",
+            tint = Color(0xFF06201C),
+            modifier = Modifier.size(14.dp),
+          )
+          Text(
+            text = "Render MP4",
+            color = Color(0xFF06201C),
+            fontSize = 10.sp,
+            fontWeight = FontWeight.ExtraBold,
+            maxLines = 1,
+          )
+        }
+      }
+
+      // Mode badge (DRAW / ANIMATE)
+      Box(
+        modifier =
+          Modifier
+            .clip(RoundedCornerShape(6.dp))
+            .background(if (state.editorMode == EditorMode.ANIMATE) StudioTealMuted else StudioElevated)
+            .border(
+              1.dp,
+              if (state.editorMode == EditorMode.ANIMATE) StudioTeal else StudioBorder,
+              RoundedCornerShape(6.dp),
+            )
+            .clickable(onClick = onToggleMode)
+            .padding(horizontal = 7.dp, vertical = 4.dp)
+            .testTag("mode_badge_button"),
+      ) {
         Text(
-          text = "Render MP4",
-          color = Color(0xFF06201C),
+          text = if (state.editorMode == EditorMode.ANIMATE) "ANIMATE" else "DRAW",
+          color = if (state.editorMode == EditorMode.ANIMATE) StudioTeal else StudioYellow,
           fontSize = 10.sp,
-          fontWeight = FontWeight.ExtraBold,
+          fontWeight = FontWeight.Bold,
           maxLines = 1,
         )
       }
-    }
 
-    // Mode badge (DRAW / ANIMATE)
-    Box(
-      modifier =
-        Modifier
-          .clip(RoundedCornerShape(6.dp))
-          .background(if (state.editorMode == EditorMode.ANIMATE) StudioTealMuted else StudioElevated)
-          .border(
-            1.dp,
-            if (state.editorMode == EditorMode.ANIMATE) StudioTeal else StudioBorder,
-            RoundedCornerShape(6.dp),
-          )
-          .clickable(onClick = onToggleMode)
-          .padding(horizontal = 7.dp, vertical = 4.dp)
-          .testTag("mode_badge_button"),
-    ) {
-      Text(
-        text = if (state.editorMode == EditorMode.ANIMATE) "ANIMATE" else "DRAW",
-        color = if (state.editorMode == EditorMode.ANIMATE) StudioTeal else StudioYellow,
-        fontSize = 10.sp,
-        fontWeight = FontWeight.Bold,
-      )
-    }
+      IconButton(
+        onClick = onToggleGrid,
+        modifier = Modifier.size(34.dp).testTag("top_grid_button"),
+      ) {
+        Icon(
+          imageVector = Icons.Filled.GridOn,
+          contentDescription = "Toggle Grid",
+          tint = if (state.showGrid) StudioTeal else StudioMuted,
+          modifier = Modifier.size(18.dp),
+        )
+      }
 
-    IconButton(
-      onClick = onToggleGrid,
-      modifier = Modifier.size(38.dp).testTag("top_grid_button"),
-    ) {
-      Icon(
-        imageVector = Icons.Filled.GridOn,
-        contentDescription = "Toggle Grid",
-        tint = if (state.showGrid) StudioTeal else StudioMuted,
-        modifier = Modifier.size(19.dp),
-      )
-    }
+      IconButton(
+        onClick = onUndo,
+        enabled = state.canUndo,
+        modifier = Modifier.size(34.dp).testTag("top_undo_button"),
+      ) {
+        Icon(
+          imageVector = Icons.AutoMirrored.Filled.Undo,
+          contentDescription = "Undo",
+          tint = if (state.canUndo) StudioText else StudioMuted.copy(alpha = 0.35f),
+          modifier = Modifier.size(18.dp),
+        )
+      }
 
-    IconButton(
-      onClick = onUndo,
-      enabled = state.canUndo,
-      modifier = Modifier.size(38.dp).testTag("top_undo_button"),
-    ) {
-      Icon(
-        imageVector = Icons.AutoMirrored.Filled.Undo,
-        contentDescription = "Undo",
-        tint = if (state.canUndo) StudioText else StudioMuted.copy(alpha = 0.35f),
-        modifier = Modifier.size(19.dp),
-      )
-    }
-
-    IconButton(
-      onClick = onRedo,
-      enabled = state.canRedo,
-      modifier = Modifier.size(38.dp).testTag("top_redo_button"),
-    ) {
-      Icon(
-        imageVector = Icons.AutoMirrored.Filled.Redo,
-        contentDescription = "Redo",
-        tint = if (state.canRedo) StudioText else StudioMuted.copy(alpha = 0.35f),
-        modifier = Modifier.size(19.dp),
-      )
+      IconButton(
+        onClick = onRedo,
+        enabled = state.canRedo,
+        modifier = Modifier.size(34.dp).testTag("top_redo_button"),
+      ) {
+        Icon(
+          imageVector = Icons.AutoMirrored.Filled.Redo,
+          contentDescription = "Redo",
+          tint = if (state.canRedo) StudioText else StudioMuted.copy(alpha = 0.35f),
+          modifier = Modifier.size(18.dp),
+        )
+      }
     }
 
     Box {
       IconButton(
         onClick = { menuExpanded = true },
-        modifier = Modifier.size(38.dp).testTag("top_menu_button"),
+        modifier = Modifier.size(36.dp).testTag("top_menu_button"),
       ) {
         Icon(
           imageVector = Icons.Filled.MoreVert,
@@ -238,7 +313,7 @@ fun TopStudioBar(
       DropdownMenu(
         expanded = menuExpanded,
         onDismissRequest = { menuExpanded = false },
-        modifier = Modifier.background(StudioPanel),
+        modifier = Modifier.background(Color(0xFF141416)),
       ) {
         DropdownMenuItem(
           text = { Text("Save Project", color = StudioText, fontSize = 13.sp) },
@@ -248,10 +323,38 @@ fun TopStudioBar(
           },
         )
         DropdownMenuItem(
+          text = { Text("My Projects", color = StudioText, fontSize = 13.sp) },
+          onClick = {
+            menuExpanded = false
+            onBackClick()
+          },
+        )
+        DropdownMenuItem(
+          text = { Text("Body Library", color = StudioTeal, fontSize = 13.sp, fontWeight = FontWeight.SemiBold) },
+          onClick = {
+            menuExpanded = false
+            onOpenBodyLibrary()
+          },
+        )
+        DropdownMenuItem(
+          text = { Text("Leaderboard", color = StudioYellow, fontSize = 13.sp, fontWeight = FontWeight.SemiBold) },
+          onClick = {
+            menuExpanded = false
+            onOpenLeaderboard()
+          },
+        )
+        DropdownMenuItem(
           text = { Text("Render / Export MP4 (720p)", color = StudioTeal, fontSize = 13.sp, fontWeight = FontWeight.Bold) },
           onClick = {
             menuExpanded = false
             onRenderMp4()
+          },
+        )
+        DropdownMenuItem(
+          text = { Text("Export History", color = StudioText, fontSize = 13.sp) },
+          onClick = {
+            menuExpanded = false
+            onOpenExportHistory()
           },
         )
         DropdownMenuItem(
@@ -286,6 +389,42 @@ fun TopStudioBar(
           onClick = {
             menuExpanded = false
             onToggleMode()
+          },
+        )
+        HorizontalDivider(color = StudioBorder)
+        DropdownMenuItem(
+          text = { Text("Daily Challenge", color = StudioYellow, fontSize = 13.sp) },
+          onClick = {
+            menuExpanded = false
+            onOpenDailyChallenge()
+          },
+        )
+        DropdownMenuItem(
+          text = { Text("Achievements", color = StudioTeal, fontSize = 13.sp) },
+          onClick = {
+            menuExpanded = false
+            onOpenAchievements()
+          },
+        )
+        DropdownMenuItem(
+          text = { Text("Profile", color = StudioText, fontSize = 13.sp) },
+          onClick = {
+            menuExpanded = false
+            onOpenProfile()
+          },
+        )
+        DropdownMenuItem(
+          text = { Text("Settings & Support", color = StudioText, fontSize = 13.sp) },
+          onClick = {
+            menuExpanded = false
+            onOpenSettings()
+          },
+        )
+        DropdownMenuItem(
+          text = { Text("About Toonzi", color = StudioMuted, fontSize = 13.sp) },
+          onClick = {
+            menuExpanded = false
+            onOpenAbout()
           },
         )
       }

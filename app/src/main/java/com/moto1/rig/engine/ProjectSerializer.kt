@@ -1,12 +1,14 @@
 package com.moto1.rig.engine
 
 import android.content.Context
+import android.graphics.Bitmap
 import com.moto1.rig.model.Bone
 import com.moto1.rig.model.BonePose
 import com.moto1.rig.model.Keyframe
 import com.moto1.rig.model.PointMode
 import com.moto1.rig.model.ResolvedBone
 import com.moto1.rig.model.RigProject
+import com.moto1.rig.model.SavedProjectMeta
 import com.moto1.rig.model.SwitchKind
 import com.moto1.rig.model.SwitchLayerGroup
 import com.moto1.rig.model.SwitchVariant
@@ -400,19 +402,42 @@ object ProjectSerializer {
     val dir = File(context.filesDir, "projects").apply { mkdirs() }
     val file = File(dir, "${project.id}.json")
     file.writeText(toJson(project), Charsets.UTF_8)
+    val thumbFile = File(dir, "${project.id}.png")
+    runCatching {
+      val bmp = Mp4VideoExporter.renderThumbnailBitmap(project, 160, 120)
+      FileOutputStream(thumbFile).use { out ->
+        bmp.compress(Bitmap.CompressFormat.PNG, 90, out)
+      }
+      bmp.recycle()
+    }
   }
 
   fun listSavedProjects(context: Context): List<RigProject> {
+    return listSavedProjectsWithMeta(context).map { it.project }
+  }
+
+  fun listSavedProjectsWithMeta(context: Context): List<SavedProjectMeta> {
     val dir = File(context.filesDir, "projects")
     if (!dir.exists()) return emptyList()
     return dir.listFiles { f -> f.extension == "json" }
-      ?.mapNotNull { fromJson(it.readText(Charsets.UTF_8)) }
-      ?.sortedBy { it.name }
+      ?.mapNotNull { file ->
+        val project = fromJson(file.readText(Charsets.UTF_8)) ?: return@mapNotNull null
+        val thumbFile = File(dir, "${project.id}.png")
+        SavedProjectMeta(
+          project = project,
+          updatedAtMs = file.lastModified(),
+          thumbnailPath = if (thumbFile.exists()) thumbFile.absolutePath else null,
+        )
+      }
+      ?.sortedByDescending { it.updatedAtMs }
       ?: emptyList()
   }
 
   fun deleteSavedProject(context: Context, projectId: String) {
-    val file = File(File(context.filesDir, "projects"), "$projectId.json")
+    val dir = File(context.filesDir, "projects")
+    val file = File(dir, "$projectId.json")
     if (file.exists()) file.delete()
+    val thumb = File(dir, "$projectId.png")
+    if (thumb.exists()) thumb.delete()
   }
 }

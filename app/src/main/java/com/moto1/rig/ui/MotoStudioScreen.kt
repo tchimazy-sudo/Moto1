@@ -37,19 +37,29 @@ import com.example.ui.theme.StudioPanel
 import com.example.ui.theme.StudioTeal
 import com.moto1.rig.model.ActiveTool
 import com.moto1.rig.model.EditorMode
+import com.moto1.rig.ui.components.AboutDialog
+import com.moto1.rig.ui.components.AchievementsDialog
+import com.moto1.rig.ui.components.BodyLibraryDialog
 import com.moto1.rig.ui.components.BottomTimeline
 import com.moto1.rig.ui.components.ColorPickerDialog
 import com.moto1.rig.ui.components.ContextToolBar
+import com.moto1.rig.ui.components.DailyChallengeDialog
+import com.moto1.rig.ui.components.ExportHistoryDialog
+import com.moto1.rig.ui.components.LeaderboardDialog
 import com.moto1.rig.ui.components.LeftToolRail
 import com.moto1.rig.ui.components.Mp4RenderProgressDialog
+import com.moto1.rig.ui.components.ProfileDialog
 import com.moto1.rig.ui.components.ProjectManagerDialog
 import com.moto1.rig.ui.components.ReferencePhotoDialog
 import com.moto1.rig.ui.components.RenameProjectDialog
 import com.moto1.rig.ui.components.RightControlRail
 import com.moto1.rig.ui.components.RigCanvas
+import com.moto1.rig.ui.components.SettingsDialog
 import com.moto1.rig.ui.components.SwitchLayerDialog
 import com.moto1.rig.ui.components.ToolsDrawerOverlay
 import com.moto1.rig.ui.components.TopStudioBar
+import com.moto1.rig.ui.components.UpdateCheckDialog
+import com.moto1.rig.ui.components.WhatsNewDialog
 import com.moto1.rig.viewmodel.RigViewModel
 import kotlinx.coroutines.delay
 
@@ -77,6 +87,14 @@ fun MotoStudioScreen(
     }
   }
 
+  val openSupportEmail: () -> Unit = {
+    try {
+      context.startActivity(viewModel.createSupportEmailIntent())
+    } catch (_: Exception) {
+      viewModel.showStatusMessage("No email app found on device")
+    }
+  }
+
   BackHandler(
     enabled =
       state.isColorPickerOpen ||
@@ -85,11 +103,31 @@ fun MotoStudioScreen(
         state.isSwitchLayerOpen ||
         state.isProjectSheetOpen ||
         state.isRenameDialogOpen ||
-        state.isReferencePhotoSheetOpen,
+        state.isReferencePhotoSheetOpen ||
+        state.isLeaderboardOpen ||
+        state.isBodyLibraryOpen ||
+        state.isExportHistoryOpen ||
+        state.isDailyChallengeOpen ||
+        state.isAchievementsOpen ||
+        state.isProfileOpen ||
+        state.isSettingsOpen ||
+        state.isAboutOpen ||
+        state.isWhatsNewOpen ||
+        state.isUpdateDialogOpen,
   ) {
     when {
       state.isColorPickerOpen -> viewModel.openColorPicker(false)
       state.isEyedropperActive -> viewModel.cancelEyedropper()
+      state.isUpdateDialogOpen -> viewModel.toggleUpdateDialog(false)
+      state.isWhatsNewOpen -> viewModel.toggleWhatsNew(false)
+      state.isAboutOpen -> viewModel.toggleAbout(false)
+      state.isSettingsOpen -> viewModel.toggleSettings(false)
+      state.isProfileOpen -> viewModel.toggleProfile(false)
+      state.isAchievementsOpen -> viewModel.toggleAchievements(false)
+      state.isDailyChallengeOpen -> viewModel.toggleDailyChallenge(false)
+      state.isExportHistoryOpen -> viewModel.toggleExportHistory(false)
+      state.isBodyLibraryOpen -> viewModel.toggleBodyLibrary(false)
+      state.isLeaderboardOpen -> viewModel.toggleLeaderboard(false)
       state.isRenameDialogOpen -> viewModel.toggleRenameDialog(false)
       state.isReferencePhotoSheetOpen -> viewModel.toggleReferencePhotoSheet(false)
       state.isSwitchLayerOpen -> viewModel.toggleSwitchLayerSheet(false)
@@ -126,6 +164,14 @@ fun MotoStudioScreen(
       onNewProject = { viewModel.createNewProject() },
       onToggleMode = { viewModel.toggleRigAnimateMode() },
       onOpenReferencePhoto = { viewModel.toggleReferencePhotoSheet(true) },
+      onOpenLeaderboard = { viewModel.toggleLeaderboard(true) },
+      onOpenBodyLibrary = { viewModel.toggleBodyLibrary(true) },
+      onOpenExportHistory = { viewModel.toggleExportHistory(true) },
+      onOpenDailyChallenge = { viewModel.toggleDailyChallenge(true) },
+      onOpenAchievements = { viewModel.toggleAchievements(true) },
+      onOpenProfile = { viewModel.toggleProfile(true) },
+      onOpenSettings = { viewModel.toggleSettings(true) },
+      onOpenAbout = { viewModel.toggleAbout(true) },
     )
 
     // 2. SECOND CONTEXT BAR
@@ -253,7 +299,7 @@ fun MotoStudioScreen(
       )
     }
 
-    // 4. BOTTOM TIMELINE
+    // 4. BOTTOM TIMELINE + VERSION STATUS BAR
     BottomTimeline(
       state = state,
       onTogglePlay = { viewModel.togglePlayback() },
@@ -267,6 +313,8 @@ fun MotoStudioScreen(
       onToggleBoneTrack = { viewModel.toggleBoneTrackFilter() },
       onResetPlayback = { viewModel.resetPlayback() },
       onSeekTo = { viewModel.seekTo(it) },
+      onOpenWhatsNew = { viewModel.toggleWhatsNew(true) },
+      onCheckForUpdate = { viewModel.toggleUpdateDialog(true) },
     )
   }
 
@@ -329,6 +377,7 @@ fun MotoStudioScreen(
     ProjectManagerDialog(
       state = state,
       onDismiss = { viewModel.toggleProjectSheet(false) },
+      onOpenBodyLibrary = { viewModel.toggleBodyLibrary(true) },
       onSaveCurrent = { viewModel.saveCurrentProject() },
       onExportMp4 = {
         viewModel.renderAndExportMp4 { shareIntent ->
@@ -342,6 +391,104 @@ fun MotoStudioScreen(
       onCreateNew = { viewModel.createNewProject() },
       onLoadProject = { viewModel.loadProject(it) },
       onDeleteProject = { viewModel.deleteSavedProject(it) },
+    )
+  }
+
+  if (state.isBodyLibraryOpen) {
+    BodyLibraryDialog(
+      state = state,
+      onSwitchToProjects = {
+        viewModel.toggleBodyLibrary(false)
+        viewModel.toggleProjectSheet(true)
+      },
+      onSelectPreset = { viewModel.selectBodyPreset(it) },
+      onUpdateProportions = { viewModel.updateBodyProportions(it) },
+      onApplyBody = { viewModel.applySelectedBody() },
+      onSaveMyBody = { viewModel.saveMyBody(it) },
+      onLoadSavedBody = { viewModel.loadSavedBody(it) },
+      onDeleteSavedBody = { viewModel.deleteSavedBody(it) },
+      onDismiss = { viewModel.toggleBodyLibrary(false) },
+    )
+  }
+
+  if (state.isLeaderboardOpen) {
+    LeaderboardDialog(
+      state = state,
+      onSelectFilter = { viewModel.setLeaderboardFilter(it) },
+      onToggleLike = { viewModel.toggleLeaderboardLike(it) },
+      onDismiss = { viewModel.toggleLeaderboard(false) },
+    )
+  }
+
+  if (state.isExportHistoryOpen) {
+    ExportHistoryDialog(
+      state = state,
+      onRedownload = { entry ->
+        viewModel.redownloadExportItem(entry) { shareIntent ->
+          context.startActivity(android.content.Intent.createChooser(shareIntent, "Save / Share MOTO 1 MP4"))
+        }
+      },
+      onDeleteEntry = { viewModel.deleteExportItem(it) },
+      onDismiss = { viewModel.toggleExportHistory(false) },
+    )
+  }
+
+  if (state.isDailyChallengeOpen) {
+    DailyChallengeDialog(
+      state = state,
+      onStartChallenge = { viewModel.startDailyChallenge() },
+      onToggleCompleted = { viewModel.toggleDailyChallengeCompleted() },
+      onDismiss = { viewModel.toggleDailyChallenge(false) },
+    )
+  }
+
+  if (state.isAchievementsOpen) {
+    AchievementsDialog(
+      state = state,
+      onDismiss = { viewModel.toggleAchievements(false) },
+    )
+  }
+
+  if (state.isProfileOpen) {
+    ProfileDialog(
+      state = state,
+      onSaveProfile = { name, avatarId, bio -> viewModel.updateProfile(name, avatarId, bio) },
+      onDismiss = { viewModel.toggleProfile(false) },
+    )
+  }
+
+  if (state.isSettingsOpen) {
+    SettingsDialog(
+      state = state,
+      onUpdateSettings = { viewModel.updateSettings(it) },
+      onContactSupport = openSupportEmail,
+      onDismiss = { viewModel.toggleSettings(false) },
+    )
+  }
+
+  if (state.isAboutOpen) {
+    AboutDialog(
+      isDarkMode = state.appSettings.isDarkMode,
+      onOpenWhatsNew = {
+        viewModel.toggleAbout(false)
+        viewModel.toggleWhatsNew(true)
+      },
+      onContactSupport = openSupportEmail,
+      onDismiss = { viewModel.toggleAbout(false) },
+    )
+  }
+
+  if (state.isWhatsNewOpen) {
+    WhatsNewDialog(
+      isDarkMode = state.appSettings.isDarkMode,
+      onDismiss = { viewModel.toggleWhatsNew(false) },
+    )
+  }
+
+  if (state.isUpdateDialogOpen) {
+    UpdateCheckDialog(
+      isDarkMode = state.appSettings.isDarkMode,
+      onDismiss = { viewModel.toggleUpdateDialog(false) },
     )
   }
 
