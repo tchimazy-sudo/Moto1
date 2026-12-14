@@ -28,7 +28,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.platform.LocalDensity
@@ -69,6 +69,9 @@ private enum class DragTarget {
   NEW_BONE,
   NEW_SHAPE,
   MOVE_LAYER,
+  MOVE_REF_PHOTO,
+  SCALE_REF_PHOTO,
+  ROTATE_REF_PHOTO,
   PAN_CANVAS,
 }
 
@@ -123,6 +126,10 @@ fun RigCanvas(
   onSelectBone: (String?) -> Unit,
   onPoseBoneToTarget: (String, Vec2, Boolean) -> Unit,
   onSelectLayer: (String) -> Unit,
+  onSelectReferencePhoto: (Boolean) -> Unit,
+  onMoveReferencePhotoBy: (Vec2) -> Unit,
+  onSetReferencePhotoScale: (Float) -> Unit,
+  onSetReferencePhotoRotation: (Float) -> Unit,
   onPanBy: (Vec2) -> Unit,
   onZoomBy: (Float) -> Unit,
   modifier: Modifier = Modifier,
@@ -195,10 +202,57 @@ fun RigCanvas(
               }
 
               val renderables = collectRenderableShapes(s)
+              val refImg = s.referencePhotoBitmap
+              val canInteractRef =
+                s.activeTool == ActiveTool.SELECT &&
+                  refImg != null &&
+                  s.project.referencePhotoVisible &&
+                  !s.project.referencePhotoLocked
+
+              val refCenterStage = s.project.referencePhotoOffset
+              val refRotDeg = s.project.referencePhotoRotationDeg
+              val refFitScale =
+                if (refImg != null) {
+                  min(s.project.stageWidth / refImg.width.toFloat(), s.project.stageHeight / refImg.height.toFloat())
+                } else 1f
+              val refHalfW = if (refImg != null) refImg.width * refFitScale * s.project.referencePhotoScale * 0.5f else 0f
+              val refHalfH = if (refImg != null) refImg.height * refFitScale * s.project.referencePhotoScale * 0.5f else 0f
+              var initialRefScale = s.project.referencePhotoScale
+              var initialRefScaleDist = 1f
+              var initialRefRotDeg = s.project.referencePhotoRotationDeg
+              var initialRefRotAngle = 0f
+
+              // 0. Check selected Reference Photo corner scale & rotate handles first (Select tool only)
+              if (canInteractRef && s.isReferencePhotoSelected) {
+                val rotHandleStage = refCenterStage + Vec2(0f, -refHalfH - 26f / s.zoom).rotateDeg(refRotDeg)
+                val rotHandleScreen = toScreen(rotHandleStage)
+                if (hypot(downScreen.x - rotHandleScreen.x, downScreen.y - rotHandleScreen.y) <= hitRadiusScreenPx) {
+                  dragTarget = DragTarget.ROTATE_REF_PHOTO
+                  initialRefRotDeg = refRotDeg
+                  initialRefRotAngle = (downStage - refCenterStage).angleDeg()
+                } else {
+                  val corners =
+                    listOf(
+                      Vec2(-refHalfW, -refHalfH),
+                      Vec2(refHalfW, -refHalfH),
+                      Vec2(refHalfW, refHalfH),
+                      Vec2(-refHalfW, refHalfH),
+                    )
+                  for (cLocal in corners) {
+                    val cScreen = toScreen(refCenterStage + cLocal.rotateDeg(refRotDeg))
+                    if (hypot(downScreen.x - cScreen.x, downScreen.y - cScreen.y) <= hitRadiusScreenPx) {
+                      dragTarget = DragTarget.SCALE_REF_PHOTO
+                      initialRefScale = s.project.referencePhotoScale
+                      initialRefScaleDist = refCenterStage.distanceTo(downStage).coerceAtLeast(8f)
+                      break
+                    }
+                  }
+                }
+              }
 
               // 1. Check Bezier handles on selected point / selected layer (if in DRAW or SELECT)
               val allowVectorHit = s.activeTool != ActiveTool.BONE && s.activeTool != ActiveTool.ERASER
-              if (allowVectorHit && (s.editorMode == EditorMode.DRAW || s.activeTool == ActiveTool.SELECT || s.activeTool == ActiveTool.PEN)) {
+              if (dragTarget == DragTarget.NONE && allowVectorHit && (s.editorMode == EditorMode.DRAW || s.activeTool == ActiveTool.SELECT || s.activeTool == ActiveTool.PEN)) {
                 val activeRenderable = renderables.find { it.layer.id == s.selectedLayerId && !it.isEffectivelyLocked }
                 if (activeRenderable != null) {
                   val activeLayer = activeRenderable.layer
@@ -273,7 +327,24 @@ fun RigCanvas(
                 }
               }
 
-              // 4. Check Shape / Move / Pen / Pan fallback
+              // 4. Check Reference Photo body hit (Select tool only, behind drawings) or Shape/Move/Pen/Pan fallback
+              val hitVectorLayerInSelect =
+                if (dragTarget == DragTarget.NONE && s.activeTool == ActiveTool.SELECT) {
+                  renderables.reversed().firstOrNull { item ->
+                    val layer = item.layer
+                    val posedPts = VectorMath.evaluatePosedPoints(layer, currentResolvedBones)
+                    val segHit = VectorMath.findClosestSegment(posedPts, layer.isClosed, downStage)
+                    if (segHit != null && segHit.third * s.zoom <= hitRadiusScreenPx) true
+                    else isPointInBoundingBox(downStage, posedPts)
+                  }
+                } else null
+
+              val hitRefBody =
+                if (dragTarget == DragTarget.NONE && canInteractRef && hitVectorLayerInSelect == null) {
+                  val localRef = (downStage - refCenterStage).rotateDeg(-refRotDeg)
+                  abs(localRef.x) <= refHalfW && abs(localRef.y) <= refHalfH
+                } else false
+
               if (dragTarget == DragTarget.NONE) {
                 dragTarget =
                   when (s.activeTool) {
@@ -293,7 +364,14 @@ fun RigCanvas(
                     }
                     ActiveTool.ERASER -> DragTarget.NONE
                     ActiveTool.PEN -> DragTarget.NONE
-                    ActiveTool.SELECT -> DragTarget.PAN_CANVAS
+                    ActiveTool.SELECT -> {
+                      if (hitRefBody && (s.isReferencePhotoSelected || hitVectorLayerInSelect == null)) {
+                        onSelectReferencePhoto(true)
+                        DragTarget.MOVE_REF_PHOTO
+                      } else {
+                        DragTarget.PAN_CANVAS
+                      }
+                    }
                   }
               }
 
@@ -307,17 +385,31 @@ fun RigCanvas(
                 if (pressed.isEmpty()) break
 
                 if (pressed.size >= 2) {
-                  // Pinch-to-zoom & Two-finger pan
+                  // Pinch-to-scale reference photo if selected with Select tool, otherwise pinch-zoom canvas
                   val p0 = pressed[0].position
                   val p1 = pressed[1].position
                   val centroid = Offset((p0.x + p1.x) * 0.5f, (p0.y + p1.y) * 0.5f)
                   val spread = hypot(p1.x - p0.x, p1.y - p0.y).coerceAtLeast(10f)
+                  val liveS = latestState
+                  val pinchRef =
+                    liveS.isReferencePhotoSelected &&
+                      liveS.activeTool == ActiveTool.SELECT &&
+                      liveS.referencePhotoBitmap != null &&
+                      liveS.project.referencePhotoVisible &&
+                      !liveS.project.referencePhotoLocked
                   if (prevCentroid != null && prevSpread > 0f) {
                     val panDelta = centroid - prevCentroid!!
                     val zoomFactor = spread / prevSpread
-                    onPanBy(Vec2(panDelta.x, panDelta.y))
-                    if (abs(zoomFactor - 1f) > 0.004f) {
-                      onZoomBy(zoomFactor)
+                    if (pinchRef) {
+                      onMoveReferencePhotoBy(Vec2(panDelta.x / liveS.zoom, panDelta.y / liveS.zoom))
+                      if (abs(zoomFactor - 1f) > 0.004f) {
+                        onSetReferencePhotoScale(liveS.project.referencePhotoScale * zoomFactor)
+                      }
+                    } else {
+                      onPanBy(Vec2(panDelta.x, panDelta.y))
+                      if (abs(zoomFactor - 1f) > 0.004f) {
+                        onZoomBy(zoomFactor)
+                      }
                     }
                   }
                   prevCentroid = centroid
@@ -354,7 +446,6 @@ fun RigCanvas(
                       onMoveBezierHandle(targetLayerId, targetPointId, false, curStage)
                     }
                     DragTarget.VECTOR_POINT -> {
-                      // In Pen mode, if user taps near first point to close, only drag if moved noticeably or long-pressed
                       ensureTransaction()
                       onMovePointTo(targetLayerId, targetPointId, curStage)
                     }
@@ -383,6 +474,18 @@ fun RigCanvas(
                         ensureTransaction()
                         onMoveLayerBy(lid, Vec2(deltaScreen.x / liveS.zoom, deltaScreen.y / liveS.zoom))
                       }
+                    }
+                    DragTarget.MOVE_REF_PHOTO -> {
+                      onMoveReferencePhotoBy(Vec2(deltaScreen.x / liveS.zoom, deltaScreen.y / liveS.zoom))
+                    }
+                    DragTarget.SCALE_REF_PHOTO -> {
+                      val curDist = liveS.project.referencePhotoOffset.distanceTo(curStage).coerceAtLeast(8f)
+                      onSetReferencePhotoScale(initialRefScale * (curDist / initialRefScaleDist))
+                    }
+                    DragTarget.ROTATE_REF_PHOTO -> {
+                      val curAngle = (curStage - liveS.project.referencePhotoOffset).angleDeg()
+                      val deltaAngle = VectorMath.shortestAngleDelta(initialRefRotAngle, curAngle)
+                      onSetReferencePhotoRotation(initialRefRotDeg + deltaAngle)
                     }
                     DragTarget.PAN_CANVAS -> {
                       onPanBy(Vec2(deltaScreen.x, deltaScreen.y))
@@ -429,17 +532,12 @@ fun RigCanvas(
                     if (isDoubleTap && s.selectedLayerId != null && onInsertPointOnSegment(s.selectedLayerId, downStage)) {
                       lastTapTimeMs = 0L
                     } else {
-                      // Try selecting a layer or switch shape if tapped near its outline or inside its bounds
-                      val hitItem =
-                        renderables.reversed().firstOrNull { item ->
-                          val layer = item.layer
-                          val posedPts = VectorMath.evaluatePosedPoints(layer, currentResolvedBones)
-                          val segHit = VectorMath.findClosestSegment(posedPts, layer.isClosed, downStage)
-                          if (segHit != null && segHit.third * s.zoom <= hitRadiusScreenPx) true
-                          else isPointInBoundingBox(downStage, posedPts)
-                        }
-                      if (hitItem != null) {
-                        onSelectLayer(hitItem.layer.id)
+                      if (hitVectorLayerInSelect != null) {
+                        onSelectLayer(hitVectorLayerInSelect.layer.id)
+                      } else if (hitRefBody) {
+                        onSelectReferencePhoto(true)
+                      } else {
+                        onSelectReferencePhoto(false)
                       }
                       lastTapTimeMs = downTime
                       lastTapScreenPos = downScreen
@@ -469,20 +567,22 @@ fun RigCanvas(
         drawStageGrid(center = center, zoom = zoom)
       }
 
-      // 2. Reference Photo (behind vectors & bones, clipped to stage)
+      // 2. Reference Photo (ALWAYS behind drawings & bones; supports offset, scale, rotation, opacity)
       val halfW = state.project.stageWidth * 0.5f * zoom
       val halfH = state.project.stageHeight * 0.5f * zoom
       val refImg = state.referencePhotoBitmap
       if (refImg != null && state.project.referencePhotoVisible) {
-        val stageLeft = center.x - halfW
-        val stageTop = center.y - halfH
         val fitScale = min((halfW * 2f) / refImg.width.toFloat(), (halfH * 2f) / refImg.height.toFloat())
         val drawW = (refImg.width * fitScale * state.project.referencePhotoScale).roundToInt().coerceAtLeast(1)
         val drawH = (refImg.height * fitScale * state.project.referencePhotoScale).roundToInt().coerceAtLeast(1)
-        clipRect(left = stageLeft, top = stageTop, right = center.x + halfW, bottom = center.y + halfH) {
+        val refCenterScr = stgToScr(state.project.referencePhotoOffset)
+        withTransform({
+          translate(left = refCenterScr.x, top = refCenterScr.y)
+          rotate(degrees = state.project.referencePhotoRotationDeg, pivot = Offset.Zero)
+        }) {
           drawImage(
             image = refImg,
-            dstOffset = IntOffset((center.x - drawW * 0.5f).roundToInt(), (center.y - drawH * 0.5f).roundToInt()),
+            dstOffset = IntOffset(-(drawW * 0.5f).roundToInt(), -(drawH * 0.5f).roundToInt()),
             dstSize = IntSize(drawW, drawH),
             alpha = state.project.referencePhotoOpacity,
           )
@@ -594,12 +694,56 @@ fun RigCanvas(
         drawCircle(color = StudioYellow, radius = 6.dp.toPx(), center = p1)
         drawCircle(color = StudioTeal, radius = 5.dp.toPx(), center = p2)
       }
+
+      // 8. Reference Photo Selection Box + Scale Corners + Rotate Handle (Select mode, unlocked)
+      if (refImg != null &&
+        state.project.referencePhotoVisible &&
+        !state.project.referencePhotoLocked &&
+        state.isReferencePhotoSelected &&
+        state.activeTool == ActiveTool.SELECT
+      ) {
+        val fitStageScale = min(state.project.stageWidth / refImg.width.toFloat(), state.project.stageHeight / refImg.height.toFloat())
+        val refHalfW = refImg.width * fitStageScale * state.project.referencePhotoScale * 0.5f
+        val refHalfH = refImg.height * fitStageScale * state.project.referencePhotoScale * 0.5f
+        val rot = state.project.referencePhotoRotationDeg
+        val refCenterStage = state.project.referencePhotoOffset
+        val corners =
+          listOf(
+            stgToScr(refCenterStage + Vec2(-refHalfW, -refHalfH).rotateDeg(rot)),
+            stgToScr(refCenterStage + Vec2(refHalfW, -refHalfH).rotateDeg(rot)),
+            stgToScr(refCenterStage + Vec2(refHalfW, refHalfH).rotateDeg(rot)),
+            stgToScr(refCenterStage + Vec2(-refHalfW, refHalfH).rotateDeg(rot)),
+          )
+        val boxPath =
+          Path().apply {
+            moveTo(corners[0].x, corners[0].y)
+            lineTo(corners[1].x, corners[1].y)
+            lineTo(corners[2].x, corners[2].y)
+            lineTo(corners[3].x, corners[3].y)
+            close()
+          }
+        drawPath(
+          path = boxPath,
+          color = StudioTeal,
+          style = Stroke(width = 1.6.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(10f, 6f))),
+        )
+        val topMid = stgToScr(refCenterStage + Vec2(0f, -refHalfH).rotateDeg(rot))
+        val rotHandle = stgToScr(refCenterStage + Vec2(0f, -refHalfH - 26f / zoom).rotateDeg(rot))
+        drawLine(color = StudioYellow, start = topMid, end = rotHandle, strokeWidth = 1.8.dp.toPx())
+        drawCircle(color = StudioYellow, radius = 7.dp.toPx(), center = rotHandle)
+        drawCircle(color = StudioBg, radius = 3.dp.toPx(), center = rotHandle)
+        corners.forEach { corner ->
+          drawCircle(color = Color.White, radius = 6.5.dp.toPx(), center = corner)
+          drawCircle(color = StudioTeal, radius = 5.dp.toPx(), center = corner)
+        }
+      }
     }
 
     // Subtle floating mode/tool hint pill in top-left of canvas
     val toolLabel =
       when {
         state.activeDrawingLayerId != null -> "Tap points • Tap 1st dot to close • ✓ finish"
+        state.isReferencePhotoSelected && state.activeTool == ActiveTool.SELECT -> "Ref Photo: Drag move • Pinch/corners scale • Top dot rotate"
         state.activeTool == ActiveTool.PEN -> "Pen: Tap points • 2xTap line/point"
         state.activeTool == ActiveTool.BONE -> "Bone: Drag on canvas to add bone"
         state.editorMode == EditorMode.ANIMATE -> "Animate: Drag bones to pose • Tap dots to edit"

@@ -40,6 +40,7 @@ import com.moto1.rig.model.EditorMode
 import com.moto1.rig.ui.components.BottomTimeline
 import com.moto1.rig.ui.components.ContextToolBar
 import com.moto1.rig.ui.components.LeftToolRail
+import com.moto1.rig.ui.components.Mp4RenderProgressDialog
 import com.moto1.rig.ui.components.ProjectManagerDialog
 import com.moto1.rig.ui.components.ReferencePhotoDialog
 import com.moto1.rig.ui.components.RenameProjectDialog
@@ -112,6 +113,11 @@ fun MotoStudioScreen(
         val shareIntent = viewModel.exportProjectZipIntent()
         context.startActivity(android.content.Intent.createChooser(shareIntent, "Export MOTO 1 Project ZIP"))
       },
+      onRenderMp4 = {
+        viewModel.renderAndExportMp4 { shareIntent ->
+          context.startActivity(android.content.Intent.createChooser(shareIntent, "Save / Share MOTO 1 MP4"))
+        }
+      },
       onNewProject = { viewModel.createNewProject() },
       onToggleMode = { viewModel.toggleRigAnimateMode() },
       onOpenReferencePhoto = { viewModel.toggleReferencePhotoSheet(true) },
@@ -164,6 +170,10 @@ fun MotoStudioScreen(
           onSelectBone = { viewModel.selectBone(it) },
           onPoseBoneToTarget = { bId, pos, transRoot -> viewModel.poseBoneToTarget(bId, pos, transRoot) },
           onSelectLayer = { viewModel.selectLayer(it) },
+          onSelectReferencePhoto = { viewModel.selectReferencePhoto(it) },
+          onMoveReferencePhotoBy = { viewModel.moveReferencePhotoBy(it) },
+          onSetReferencePhotoScale = { viewModel.setReferencePhotoScale(it) },
+          onSetReferencePhotoRotation = { viewModel.setReferencePhotoRotation(it) },
           onPanBy = { viewModel.panBy(it) },
           onZoomBy = { viewModel.zoomBy(it) },
           modifier = Modifier.fillMaxSize(),
@@ -268,12 +278,15 @@ fun MotoStudioScreen(
       onToggleSwitchLock = { gId -> viewModel.toggleSwitchGroupLock(gId) },
       onDeleteSwitchGroup = { gId -> viewModel.deleteSwitchGroup(gId) },
       onAddSwitchGroup = { name -> viewModel.addCustomSwitchGroup(name) },
+      onAddEyesPreset = { viewModel.addEyesSwitchPreset() },
+      onAddMouthPreset = { viewModel.addMouthSwitchPreset() },
       onAddSwitchVariant = { gId, name -> viewModel.addCustomSwitchVariant(gId, name) },
       onRenameSwitchVariant = { gId, vId, name -> viewModel.renameSwitchVariant(gId, vId, name) },
       onDeleteSwitchVariant = { gId, vId -> viewModel.deleteSwitchVariant(gId, vId) },
       onAddShapeToSwitchVariant = { gId -> viewModel.addShapeToActiveVariant(gId) },
       onEditSwitchVectors = { gId -> viewModel.selectSwitchShapeForEditing(gId) },
       onToggleRefVisible = { viewModel.toggleReferencePhotoVisible() },
+      onToggleRefLocked = { viewModel.toggleReferencePhotoLocked() },
       onClearRefPhoto = { viewModel.clearReferencePhoto() },
       onOpenRefPhoto = {
         viewModel.toggleSwitchLayerSheet(false)
@@ -294,8 +307,11 @@ fun MotoStudioScreen(
         photoPickerLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
       },
       onToggleVisible = { viewModel.toggleReferencePhotoVisible() },
+      onToggleLocked = { viewModel.toggleReferencePhotoLocked() },
       onOpacityChange = { viewModel.setReferencePhotoOpacity(it) },
       onScaleChange = { viewModel.setReferencePhotoScale(it) },
+      onRotationChange = { viewModel.setReferencePhotoRotation(it) },
+      onResetRefTransform = { viewModel.resetReferencePhotoTransform() },
       onClearPhoto = { viewModel.clearReferencePhoto() },
       onResetCamera = { viewModel.resetCamera() },
     )
@@ -306,6 +322,11 @@ fun MotoStudioScreen(
       state = state,
       onDismiss = { viewModel.toggleProjectSheet(false) },
       onSaveCurrent = { viewModel.saveCurrentProject() },
+      onExportMp4 = {
+        viewModel.renderAndExportMp4 { shareIntent ->
+          context.startActivity(android.content.Intent.createChooser(shareIntent, "Save / Share MOTO 1 MP4"))
+        }
+      },
       onExportZip = {
         val shareIntent = viewModel.exportProjectZipIntent()
         context.startActivity(android.content.Intent.createChooser(shareIntent, "Export MOTO 1 Project ZIP"))
@@ -321,6 +342,13 @@ fun MotoStudioScreen(
       currentName = state.project.name,
       onDismiss = { viewModel.toggleRenameDialog(false) },
       onConfirm = { viewModel.renameProject(it) },
+    )
+  }
+
+  if (state.isRenderingMp4) {
+    Mp4RenderProgressDialog(
+      progress = state.mp4RenderProgress,
+      onCancel = { viewModel.cancelMp4Render() },
     )
   }
 }

@@ -101,6 +101,10 @@ object ProjectSerializer {
     root.put("referencePhotoVisible", project.referencePhotoVisible)
     root.put("referencePhotoOpacity", project.referencePhotoOpacity.toDouble())
     root.put("referencePhotoScale", project.referencePhotoScale.toDouble())
+    root.put("referencePhotoOffsetX", project.referencePhotoOffset.x.toDouble())
+    root.put("referencePhotoOffsetY", project.referencePhotoOffset.y.toDouble())
+    root.put("referencePhotoRotationDeg", project.referencePhotoRotationDeg.toDouble())
+    root.put("referencePhotoLocked", project.referencePhotoLocked)
 
     val layersArr = JSONArray()
     project.layers.forEach { layer -> layersArr.put(serializeLayer(layer)) }
@@ -278,6 +282,13 @@ object ProjectSerializer {
         referencePhotoVisible = root.optBoolean("referencePhotoVisible", true),
         referencePhotoOpacity = root.optDouble("referencePhotoOpacity", 0.45).toFloat(),
         referencePhotoScale = root.optDouble("referencePhotoScale", 1.0).toFloat(),
+        referencePhotoOffset =
+          Vec2(
+            root.optDouble("referencePhotoOffsetX", 0.0).toFloat(),
+            root.optDouble("referencePhotoOffsetY", 0.0).toFloat(),
+          ),
+        referencePhotoRotationDeg = root.optDouble("referencePhotoRotationDeg", 0.0).toFloat(),
+        referencePhotoLocked = root.optBoolean("referencePhotoLocked", false),
       )
     } catch (_: Exception) {
       null

@@ -148,6 +148,9 @@ data class RigProject(
   val referencePhotoVisible: Boolean = true,
   val referencePhotoOpacity: Float = 0.45f,
   val referencePhotoScale: Float = 1f,
+  val referencePhotoOffset: Vec2 = Vec2.Zero,
+  val referencePhotoRotationDeg: Float = 0f,
+  val referencePhotoLocked: Boolean = false,
 )
 
 data class ProjectSnapshot(

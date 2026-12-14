@@ -7,6 +7,7 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.core.content.FileProvider
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.moto1.rig.engine.Mp4VideoExporter
 import com.moto1.rig.engine.ProjectSerializer
 import com.moto1.rig.engine.ReferencePhotoLoader
 import com.moto1.rig.engine.SwitchPresets
@@ -84,6 +85,9 @@ data class RigUiState(
   val savedProjects: List<RigProject> = emptyList(),
   val referencePhotoBitmap: ImageBitmap? = null,
   val isReferencePhotoSheetOpen: Boolean = false,
+  val isReferencePhotoSelected: Boolean = false,
+  val isRenderingMp4: Boolean = false,
+  val mp4RenderProgress: Float = 0f,
 )
 
 class RigViewModel(application: Application) : AndroidViewModel(application) {
@@ -91,6 +95,7 @@ class RigViewModel(application: Application) : AndroidViewModel(application) {
   private val undoStack = ArrayDeque<ProjectSnapshot>()
   private val redoStack = ArrayDeque<ProjectSnapshot>()
   private var playbackJob: Job? = null
+  private var mp4RenderJob: Job? = null
 
   private val _uiState = MutableStateFlow(createInitialState())
   val uiState: StateFlow<RigUiState> = _uiState.asStateFlow()
@@ -278,6 +283,7 @@ class RigViewModel(application: Application) : AndroidViewModel(application) {
         activeTool = tool,
         editorMode = nextMode,
         activeDrawingLayerId = if (tool != ActiveTool.PEN) null else s.activeDrawingLayerId,
+        isReferencePhotoSelected = if (tool == ActiveTool.SELECT) s.isReferencePhotoSelected else false,
       )
     }
   }
@@ -584,7 +590,7 @@ class RigViewModel(application: Application) : AndroidViewModel(application) {
   }
 
   fun selectPoint(layerId: String, pointId: String?) {
-    _uiState.update { it.copy(selectedLayerId = layerId, selectedPointId = pointId) }
+    _uiState.update { it.copy(selectedLayerId = layerId, selectedPointId = pointId, isReferencePhotoSelected = false) }
   }
 
   fun movePointTo(layerId: String, pointId: String, newPosStage: Vec2) {
@@ -943,7 +949,7 @@ class RigViewModel(application: Application) : AndroidViewModel(application) {
   }
 
   fun selectBone(boneId: String?) {
-    _uiState.update { it.copy(selectedBoneId = boneId) }
+    _uiState.update { it.copy(selectedBoneId = boneId, isReferencePhotoSelected = false) }
   }
 
   fun poseBoneToTarget(boneId: String, dragWorldPos: Vec2, translateRoot: Boolean = false) {
@@ -1085,6 +1091,7 @@ class RigViewModel(application: Application) : AndroidViewModel(application) {
         selectedLayerId = layerId,
         selectedSwitchGroupId = owningGroup?.id,
         selectedPointId = null,
+        isReferencePhotoSelected = false,
         strokeColorArgb = layer.strokeColorArgb,
         strokeWidth = layer.strokeWidth,
         fillColorArgb = layer.fillColorArgb,
@@ -1235,6 +1242,44 @@ class RigViewModel(application: Application) : AndroidViewModel(application) {
         selectedSwitchGroupId = newGroup.id,
         liveSwitchStates = it.liveSwitchStates + (newGroup.id to newGroup.activeVariantId),
         statusMessage = "Added switch layer '$clean'",
+      )
+    }
+  }
+
+  fun addEyesSwitchPreset() {
+    val s = _uiState.value
+    pushUndoSnapshot()
+    val restBones = VectorMath.resolveBones(s.project.bones)
+    val base = SwitchPresets.createEyesGroup(restBones)
+    val uniqueGroup =
+      if (s.project.switchGroups.any { it.id == base.id }) {
+        base.copy(id = "sw_eyes_${VectorMath.newId()}", name = "Eyes ${s.project.switchGroups.size + 1}")
+      } else base
+    _uiState.update {
+      it.copy(
+        project = it.project.copy(switchGroups = it.project.switchGroups + uniqueGroup),
+        selectedSwitchGroupId = uniqueGroup.id,
+        liveSwitchStates = it.liveSwitchStates + (uniqueGroup.id to uniqueGroup.activeVariantId),
+        statusMessage = "Added ${uniqueGroup.name} switch layer",
+      )
+    }
+  }
+
+  fun addMouthSwitchPreset() {
+    val s = _uiState.value
+    pushUndoSnapshot()
+    val restBones = VectorMath.resolveBones(s.project.bones)
+    val base = SwitchPresets.createMouthGroup(restBones)
+    val uniqueGroup =
+      if (s.project.switchGroups.any { it.id == base.id }) {
+        base.copy(id = "sw_mouth_${VectorMath.newId()}", name = "Mouth ${s.project.switchGroups.size + 1}")
+      } else base
+    _uiState.update {
+      it.copy(
+        project = it.project.copy(switchGroups = it.project.switchGroups + uniqueGroup),
+        selectedSwitchGroupId = uniqueGroup.id,
+        liveSwitchStates = it.liveSwitchStates + (uniqueGroup.id to uniqueGroup.activeVariantId),
+        statusMessage = "Added ${uniqueGroup.name} switch layer",
       )
     }
   }
@@ -1397,6 +1442,10 @@ class RigViewModel(application: Application) : AndroidViewModel(application) {
   fun nudgeSelection(dx: Float, dy: Float) {
     val s = _uiState.value
     val step = 6f
+    if (s.isReferencePhotoSelected && !s.project.referencePhotoLocked) {
+      moveReferencePhotoBy(Vec2(dx * step, dy * step))
+      return
+    }
     if (s.editorMode == EditorMode.ANIMATE && s.selectedBoneId != null) {
       pushUndoSnapshot()
       val angleDelta = if (abs(dx) > 0f) dx * 4f else -dy * 4f
@@ -1585,23 +1634,41 @@ class RigViewModel(application: Application) : AndroidViewModel(application) {
     pausePlayback()
     undoStack.clear()
     redoStack.clear()
-    val project = createStarterProject(name)
+    val blankProject =
+      RigProject(
+        id = VectorMath.newId(),
+        name = name,
+        stageWidth = 640f,
+        stageHeight = 480f,
+        durationMs = 1000,
+        layers = emptyList(),
+        switchGroups = emptyList(),
+        bones = emptyList(),
+        keyframes = listOf(Keyframe(timeMs = 0)),
+      )
     _uiState.update {
       it.copy(
-        project = project,
-        selectedLayerId = project.layers.firstOrNull()?.id,
+        project = blankProject,
+        editorMode = EditorMode.DRAW,
+        activeTool = ActiveTool.PEN,
+        selectedLayerId = null,
         selectedSwitchGroupId = null,
-        selectedBoneId = project.bones.firstOrNull()?.id,
+        selectedBoneId = null,
         selectedPointId = null,
         activeDrawingLayerId = null,
+        isReferencePhotoSelected = false,
         currentTimeMs = 0,
         liveBonePoses = emptyMap(),
-        liveSwitchStates = project.switchGroups.associate { g -> g.id to g.activeVariantId },
+        liveSwitchStates = emptyMap(),
+        zoom = 1f,
+        panOffset = Vec2.Zero,
         canUndo = false,
         canRedo = false,
+        isPlaying = false,
+        isRecording = false,
         isProjectSheetOpen = false,
         referencePhotoBitmap = null,
-        statusMessage = "Created '$name'",
+        statusMessage = "Blank canvas ready",
       )
     }
   }
@@ -1619,6 +1686,7 @@ class RigViewModel(application: Application) : AndroidViewModel(application) {
         selectedBoneId = project.bones.firstOrNull()?.id,
         selectedPointId = null,
         activeDrawingLayerId = null,
+        isReferencePhotoSelected = false,
         currentTimeMs = 0,
         liveBonePoses = VectorMath.interpolateBonePoses(project.bones, project.keyframes, 0),
         liveSwitchStates = VectorMath.resolveSwitchVariantIds(project.switchGroups, project.keyframes, 0),
@@ -1647,9 +1715,15 @@ class RigViewModel(application: Application) : AndroidViewModel(application) {
               it.project.copy(
                 referencePhotoPath = path,
                 referencePhotoVisible = true,
+                referencePhotoScale = 1f,
+                referencePhotoOffset = Vec2.Zero,
+                referencePhotoRotationDeg = 0f,
+                referencePhotoLocked = false,
               ),
             referencePhotoBitmap = bitmap,
-            statusMessage = "Reference photo added",
+            isReferencePhotoSelected = true,
+            activeTool = ActiveTool.SELECT,
+            statusMessage = "Reference photo added (use Select to move/scale/rotate)",
           )
         }
       } else {
@@ -1658,10 +1732,44 @@ class RigViewModel(application: Application) : AndroidViewModel(application) {
     }
   }
 
+  fun selectReferencePhoto(selected: Boolean) {
+    _uiState.update { s ->
+      if (selected && (s.referencePhotoBitmap == null || !s.project.referencePhotoVisible || s.project.referencePhotoLocked)) {
+        s.copy(isReferencePhotoSelected = false)
+      } else {
+        s.copy(
+          isReferencePhotoSelected = selected,
+          selectedPointId = if (selected) null else s.selectedPointId,
+        )
+      }
+    }
+  }
+
+  fun moveReferencePhotoBy(deltaStage: Vec2) {
+    _uiState.update { s ->
+      if (s.project.referencePhotoLocked) s
+      else s.copy(project = s.project.copy(referencePhotoOffset = s.project.referencePhotoOffset + deltaStage))
+    }
+  }
+
   fun toggleReferencePhotoVisible() {
     _uiState.update {
       val next = !it.project.referencePhotoVisible
-      it.copy(project = it.project.copy(referencePhotoVisible = next))
+      it.copy(
+        project = it.project.copy(referencePhotoVisible = next),
+        isReferencePhotoSelected = if (!next) false else it.isReferencePhotoSelected,
+      )
+    }
+  }
+
+  fun toggleReferencePhotoLocked() {
+    _uiState.update {
+      val next = !it.project.referencePhotoLocked
+      it.copy(
+        project = it.project.copy(referencePhotoLocked = next),
+        isReferencePhotoSelected = if (next) false else it.isReferencePhotoSelected,
+        statusMessage = if (next) "Reference photo locked" else "Reference photo unlocked",
+      )
     }
   }
 
@@ -1673,15 +1781,49 @@ class RigViewModel(application: Application) : AndroidViewModel(application) {
 
   fun setReferencePhotoScale(scale: Float) {
     _uiState.update {
-      it.copy(project = it.project.copy(referencePhotoScale = scale.coerceIn(0.25f, 2.5f)))
+      if (it.project.referencePhotoLocked) it
+      else it.copy(project = it.project.copy(referencePhotoScale = scale.coerceIn(0.15f, 4.0f)))
+    }
+  }
+
+  fun setReferencePhotoRotation(rotationDeg: Float) {
+    _uiState.update {
+      if (it.project.referencePhotoLocked) it
+      else it.copy(project = it.project.copy(referencePhotoRotationDeg = rotationDeg))
+    }
+  }
+
+  fun resetReferencePhotoTransform() {
+    _uiState.update {
+      if (it.project.referencePhotoLocked) it
+      else {
+        it.copy(
+          project =
+            it.project.copy(
+              referencePhotoOffset = Vec2.Zero,
+              referencePhotoScale = 1f,
+              referencePhotoRotationDeg = 0f,
+            ),
+          statusMessage = "Reference transform reset",
+        )
+      }
     }
   }
 
   fun clearReferencePhoto() {
     _uiState.update {
       it.copy(
-        project = it.project.copy(referencePhotoPath = null, referencePhotoVisible = true),
+        project =
+          it.project.copy(
+            referencePhotoPath = null,
+            referencePhotoVisible = true,
+            referencePhotoOffset = Vec2.Zero,
+            referencePhotoScale = 1f,
+            referencePhotoRotationDeg = 0f,
+            referencePhotoLocked = false,
+          ),
         referencePhotoBitmap = null,
+        isReferencePhotoSelected = false,
         statusMessage = "Reference photo cleared",
       )
     }
@@ -1701,5 +1843,69 @@ class RigViewModel(application: Application) : AndroidViewModel(application) {
       putExtra(Intent.EXTRA_STREAM, uri)
       addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
     }
+  }
+
+  fun renderAndExportMp4(onShareReady: (Intent) -> Unit) {
+    if (_uiState.value.isRenderingMp4) return
+    pausePlayback()
+    val projectSnapshot = _uiState.value.project
+    _uiState.update {
+      it.copy(
+        isRenderingMp4 = true,
+        mp4RenderProgress = 0.01f,
+        isProjectSheetOpen = false,
+      )
+    }
+    mp4RenderJob =
+      viewModelScope.launch {
+        try {
+          val ctx = getApplication<Application>()
+          val result =
+            withContext(Dispatchers.Default) {
+              Mp4VideoExporter.exportToMp4(
+                context = ctx,
+                project = projectSnapshot,
+                onProgress = { progress ->
+                  _uiState.update { it.copy(mp4RenderProgress = progress.coerceIn(0f, 1f)) }
+                },
+                isCancelled = { mp4RenderJob?.isCancelled == true },
+              )
+            }
+          val shareUri = FileProvider.getUriForFile(ctx, "${ctx.packageName}.fileprovider", result.cacheFile)
+          val shareIntent =
+            Intent(Intent.ACTION_SEND).apply {
+              type = "video/mp4"
+              putExtra(Intent.EXTRA_STREAM, shareUri)
+              putExtra(Intent.EXTRA_SUBJECT, "${projectSnapshot.name} MP4")
+              addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+          _uiState.update {
+            it.copy(
+              isRenderingMp4 = false,
+              mp4RenderProgress = 1f,
+              statusMessage = "MP4 saved to ${result.downloadsDisplayPath}",
+            )
+          }
+          onShareReady(shareIntent)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+          _uiState.update {
+            it.copy(isRenderingMp4 = false, mp4RenderProgress = 0f, statusMessage = "MP4 render cancelled")
+          }
+        } catch (e: Exception) {
+          _uiState.update {
+            it.copy(
+              isRenderingMp4 = false,
+              mp4RenderProgress = 0f,
+              statusMessage = "MP4 export failed: ${e.message ?: "encoder error"}",
+            )
+          }
+        }
+      }
+  }
+
+  fun cancelMp4Render() {
+    mp4RenderJob?.cancel()
+    mp4RenderJob = null
+    _uiState.update { it.copy(isRenderingMp4 = false, mp4RenderProgress = 0f, statusMessage = "MP4 render cancelled") }
   }
 }

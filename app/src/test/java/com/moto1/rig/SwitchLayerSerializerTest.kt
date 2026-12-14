@@ -90,4 +90,28 @@ class SwitchLayerSerializerTest {
     assertTrue(svg500.contains("id=\"Right Wink\""))
     assertTrue(svg500.contains("id=\"Mouth Open A\""))
   }
+
+  @Test
+  fun blankRigProject_hasNoDemoLayersOrBonesAndResetsTimeline() {
+    val blank =
+      RigProject(
+        id = VectorMath.newId(),
+        name = "New character",
+        durationMs = 1000,
+        layers = emptyList(),
+        switchGroups = emptyList(),
+        bones = emptyList(),
+        keyframes = listOf(Keyframe(0)),
+      )
+    assertEquals("New character", blank.name)
+    assertEquals(1000, blank.durationMs)
+    assertTrue(blank.layers.isEmpty())
+    assertTrue(blank.switchGroups.isEmpty())
+    assertTrue(blank.bones.isEmpty())
+    assertEquals(1, blank.keyframes.size)
+    assertEquals(0, blank.keyframes.first().timeMs)
+    assertEquals(Vec2.Zero, blank.referencePhotoOffset)
+    assertEquals(0f, blank.referencePhotoRotationDeg, 0.001f)
+    assertFalse(blank.referencePhotoLocked)
+  }
 }

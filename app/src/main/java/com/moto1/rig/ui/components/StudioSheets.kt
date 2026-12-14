@@ -31,8 +31,10 @@ import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockOpen
+import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.RecordVoiceOver
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.RemoveRedEye
 import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.Share
@@ -44,6 +46,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
@@ -103,12 +106,15 @@ fun SwitchLayerDialog(
   onToggleSwitchLock: (String) -> Unit,
   onDeleteSwitchGroup: (String) -> Unit,
   onAddSwitchGroup: (String) -> Unit,
+  onAddEyesPreset: () -> Unit,
+  onAddMouthPreset: () -> Unit,
   onAddSwitchVariant: (String, String) -> Unit,
   onRenameSwitchVariant: (String, String, String) -> Unit,
   onDeleteSwitchVariant: (String, String) -> Unit,
   onAddShapeToSwitchVariant: (String) -> Unit,
   onEditSwitchVectors: (String) -> Unit,
   onToggleRefVisible: () -> Unit,
+  onToggleRefLocked: () -> Unit,
   onClearRefPhoto: () -> Unit,
   onOpenRefPhoto: () -> Unit,
   onExportZip: () -> Unit,
@@ -157,6 +163,27 @@ fun SwitchLayerDialog(
         modifier = Modifier.fillMaxWidth().heightIn(max = 390.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
       ) {
+        item {
+          Row(
+            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            SmallSwitchActionChip(
+              label = "+ Eyes Switch",
+              tint = StudioTeal,
+              tag = "switch_add_eyes_preset",
+              onClick = onAddEyesPreset,
+            )
+            SmallSwitchActionChip(
+              label = "+ Mouth Switch",
+              tint = StudioYellow,
+              tag = "switch_add_mouth_preset",
+              onClick = onAddMouthPreset,
+            )
+          }
+        }
+
         if (state.project.switchGroups.isNotEmpty()) {
           item {
             Text(
@@ -342,6 +369,14 @@ fun SwitchLayerDialog(
                   if (state.project.referencePhotoVisible) Icons.Filled.Visibility else Icons.Filled.VisibilityOff,
                   contentDescription = "Toggle Reference Photo",
                   tint = if (state.project.referencePhotoVisible) StudioText else StudioMuted,
+                  modifier = Modifier.size(16.dp),
+                )
+              }
+              IconButton(onClick = onToggleRefLocked, modifier = Modifier.size(30.dp).testTag("layer_ref_lock_button")) {
+                Icon(
+                  if (state.project.referencePhotoLocked) Icons.Filled.Lock else Icons.Filled.LockOpen,
+                  contentDescription = "Lock/Unlock Reference Photo",
+                  tint = if (state.project.referencePhotoLocked) StudioYellow else StudioMuted,
                   modifier = Modifier.size(16.dp),
                 )
               }
@@ -630,8 +665,11 @@ fun ReferencePhotoDialog(
   onDismiss: () -> Unit,
   onPickPhoto: () -> Unit,
   onToggleVisible: () -> Unit,
+  onToggleLocked: () -> Unit,
   onOpacityChange: (Float) -> Unit,
   onScaleChange: (Float) -> Unit,
+  onRotationChange: (Float) -> Unit,
+  onResetRefTransform: () -> Unit,
   onClearPhoto: () -> Unit,
   onResetCamera: () -> Unit,
 ) {
@@ -644,7 +682,7 @@ fun ReferencePhotoDialog(
           .background(StudioPanel)
           .border(1.dp, StudioBorder, RoundedCornerShape(14.dp))
           .padding(14.dp),
-      verticalArrangement = Arrangement.spacedBy(10.dp),
+      verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
       Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Text("Reference Photo & Camera", color = StudioText, fontSize = 15.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
@@ -659,7 +697,7 @@ fun ReferencePhotoDialog(
           modifier =
             Modifier
               .fillMaxWidth()
-              .height(120.dp)
+              .height(104.dp)
               .clip(RoundedCornerShape(10.dp))
               .background(StudioElevated)
               .border(1.dp, StudioBorder, RoundedCornerShape(10.dp)),
@@ -670,7 +708,7 @@ fun ReferencePhotoDialog(
             contentDescription = "Selected Reference Photo",
             contentScale = ContentScale.Fit,
             alpha = if (state.project.referencePhotoVisible) state.project.referencePhotoOpacity else 0.25f,
-            modifier = Modifier.fillMaxWidth().height(112.dp),
+            modifier = Modifier.fillMaxWidth().height(98.dp),
           )
         }
       } else {
@@ -678,7 +716,7 @@ fun ReferencePhotoDialog(
           modifier =
             Modifier
               .fillMaxWidth()
-              .height(84.dp)
+              .height(80.dp)
               .clip(RoundedCornerShape(10.dp))
               .background(StudioElevated)
               .border(1.dp, StudioBorder, RoundedCornerShape(10.dp)),
@@ -711,7 +749,13 @@ fun ReferencePhotoDialog(
       }
 
       if (bitmap != null) {
-        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(
+          text = if (state.project.referencePhotoLocked) "Locked (unlock to move, scale, or rotate with Select)" else "Use Select (arrow) tool on canvas: drag move, pinch/corners scale, top dot rotate",
+          color = if (state.project.referencePhotoLocked) StudioYellow else StudioMuted,
+          fontSize = 10.sp,
+        )
+
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
           Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text("Opacity", color = StudioMuted, fontSize = 11.sp, modifier = Modifier.weight(1f))
             Text("${(state.project.referencePhotoOpacity * 100).roundToInt()}%", color = StudioText, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
@@ -721,7 +765,7 @@ fun ReferencePhotoDialog(
             onValueChange = onOpacityChange,
             valueRange = 0.05f..1f,
             colors = SliderDefaults.colors(thumbColor = StudioTeal, activeTrackColor = StudioTeal, inactiveTrackColor = StudioElevated),
-            modifier = Modifier.fillMaxWidth().height(26.dp).testTag("ref_opacity_slider"),
+            modifier = Modifier.fillMaxWidth().height(24.dp).testTag("ref_opacity_slider"),
           )
 
           Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -731,13 +775,41 @@ fun ReferencePhotoDialog(
           Slider(
             value = state.project.referencePhotoScale,
             onValueChange = onScaleChange,
-            valueRange = 0.25f..2.5f,
+            enabled = !state.project.referencePhotoLocked,
+            valueRange = 0.15f..4.0f,
             colors = SliderDefaults.colors(thumbColor = StudioYellow, activeTrackColor = StudioYellow, inactiveTrackColor = StudioElevated),
-            modifier = Modifier.fillMaxWidth().height(26.dp).testTag("ref_scale_slider"),
+            modifier = Modifier.fillMaxWidth().height(24.dp).testTag("ref_scale_slider"),
+          )
+
+          Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text("Rotate", color = StudioMuted, fontSize = 11.sp, modifier = Modifier.weight(1f))
+            Text("${state.project.referencePhotoRotationDeg.roundToInt()}°", color = StudioText, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+          }
+          Slider(
+            value = ((state.project.referencePhotoRotationDeg + 180f).mod(360f)) - 180f,
+            onValueChange = onRotationChange,
+            enabled = !state.project.referencePhotoLocked,
+            valueRange = -180f..180f,
+            colors = SliderDefaults.colors(thumbColor = StudioTeal, activeTrackColor = StudioTeal, inactiveTrackColor = StudioElevated),
+            modifier = Modifier.fillMaxWidth().height(24.dp).testTag("ref_rotation_slider"),
           )
         }
 
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+          OutlinedButton(
+            onClick = onToggleLocked,
+            modifier = Modifier.weight(1f).testTag("ref_lock_button"),
+          ) {
+            Icon(
+              if (state.project.referencePhotoLocked) Icons.Filled.Lock else Icons.Filled.LockOpen,
+              contentDescription = null,
+              tint = if (state.project.referencePhotoLocked) StudioYellow else StudioText,
+              modifier = Modifier.size(14.dp),
+            )
+            Spacer(Modifier.width(4.dp))
+            Text(if (state.project.referencePhotoLocked) "Unlock" else "Lock", color = if (state.project.referencePhotoLocked) StudioYellow else StudioText, fontSize = 11.sp)
+          }
+
           OutlinedButton(
             onClick = onToggleVisible,
             modifier = Modifier.weight(1f).testTag("ref_toggle_visibility_button"),
@@ -746,19 +818,31 @@ fun ReferencePhotoDialog(
               if (state.project.referencePhotoVisible) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
               contentDescription = null,
               tint = StudioText,
-              modifier = Modifier.size(15.dp),
+              modifier = Modifier.size(14.dp),
             )
-            Spacer(Modifier.width(5.dp))
-            Text(if (state.project.referencePhotoVisible) "Hide" else "Show", color = StudioText, fontSize = 12.sp)
+            Spacer(Modifier.width(4.dp))
+            Text(if (state.project.referencePhotoVisible) "Hide" else "Show", color = StudioText, fontSize = 11.sp)
+          }
+        }
+
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+          OutlinedButton(
+            onClick = onResetRefTransform,
+            enabled = !state.project.referencePhotoLocked,
+            modifier = Modifier.weight(1f).testTag("ref_reset_transform_button"),
+          ) {
+            Icon(Icons.Filled.Refresh, contentDescription = null, tint = StudioText, modifier = Modifier.size(14.dp))
+            Spacer(Modifier.width(4.dp))
+            Text("Reset Fit", color = StudioText, fontSize = 11.sp)
           }
 
           OutlinedButton(
             onClick = onClearPhoto,
             modifier = Modifier.weight(1f).testTag("ref_clear_photo_button"),
           ) {
-            Icon(Icons.Filled.DeleteOutline, contentDescription = null, tint = StudioRed, modifier = Modifier.size(15.dp))
-            Spacer(Modifier.width(5.dp))
-            Text("Remove", color = StudioRed, fontSize = 12.sp)
+            Icon(Icons.Filled.DeleteOutline, contentDescription = null, tint = StudioRed, modifier = Modifier.size(14.dp))
+            Spacer(Modifier.width(4.dp))
+            Text("Remove", color = StudioRed, fontSize = 11.sp)
           }
         }
       }
@@ -771,6 +855,7 @@ fun ProjectManagerDialog(
   state: RigUiState,
   onDismiss: () -> Unit,
   onSaveCurrent: () -> Unit,
+  onExportMp4: () -> Unit,
   onExportZip: () -> Unit,
   onCreateNew: () -> Unit,
   onLoadProject: (RigProject) -> Unit,
@@ -794,15 +879,24 @@ fun ProjectManagerDialog(
         }
       }
 
+      Button(
+        onClick = onExportMp4,
+        colors = ButtonDefaults.buttonColors(containerColor = StudioTeal),
+        modifier = Modifier.fillMaxWidth().testTag("proj_export_mp4_button"),
+      ) {
+        Icon(Icons.Filled.Movie, contentDescription = null, tint = Color(0xFF06201C), modifier = Modifier.size(18.dp))
+        Spacer(Modifier.width(6.dp))
+        Text("Export MP4 (720p • 24fps)", color = Color(0xFF06201C), fontSize = 13.sp, fontWeight = FontWeight.Bold)
+      }
+
       Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        Button(
+        OutlinedButton(
           onClick = onSaveCurrent,
-          colors = ButtonDefaults.buttonColors(containerColor = StudioTeal),
           modifier = Modifier.weight(1f).testTag("proj_save_button"),
         ) {
-          Icon(Icons.Filled.Save, contentDescription = null, modifier = Modifier.size(16.dp))
+          Icon(Icons.Filled.Save, contentDescription = null, tint = StudioTeal, modifier = Modifier.size(16.dp))
           Spacer(Modifier.width(4.dp))
-          Text("Save", fontSize = 12.sp)
+          Text("Save", color = StudioTeal, fontSize = 12.sp)
         }
 
         OutlinedButton(
@@ -821,7 +915,7 @@ fun ProjectManagerDialog(
       ) {
         Icon(Icons.Filled.Add, contentDescription = null, tint = StudioText, modifier = Modifier.size(16.dp))
         Spacer(Modifier.width(4.dp))
-        Text("New Blank Character", color = StudioText, fontSize = 12.sp)
+        Text("+ New Blank Character", color = StudioText, fontSize = 12.sp)
       }
 
       HorizontalDivider(color = StudioBorder)
@@ -899,4 +993,48 @@ fun RenameProjectDialog(
       }
     },
   )
+}
+
+@Composable
+fun Mp4RenderProgressDialog(
+  progress: Float,
+  onCancel: () -> Unit,
+) {
+  val pct = (progress * 100f).roundToInt().coerceIn(0, 100)
+  Dialog(onDismissRequest = {}) {
+    Column(
+      modifier =
+        Modifier
+          .fillMaxWidth()
+          .clip(RoundedCornerShape(14.dp))
+          .background(StudioPanel)
+          .border(1.dp, StudioTeal, RoundedCornerShape(14.dp))
+          .padding(16.dp),
+      verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+      Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Icon(Icons.Filled.Movie, contentDescription = null, tint = StudioTeal, modifier = Modifier.size(22.dp))
+        Text("Rendering... $pct%", color = StudioText, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+      }
+
+      LinearProgressIndicator(
+        progress = { progress.coerceIn(0f, 1f) },
+        color = StudioTeal,
+        trackColor = StudioElevated,
+        modifier = Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(4.dp)).testTag("mp4_progress_bar"),
+      )
+
+      Text(
+        "720p • 24fps • Offline • Saving to Downloads/MOTO1/",
+        color = StudioMuted,
+        fontSize = 11.sp,
+      )
+
+      Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+        TextButton(onClick = onCancel, modifier = Modifier.testTag("mp4_cancel_button")) {
+          Text("Cancel", color = StudioRed, fontWeight = FontWeight.SemiBold)
+        }
+      }
+    }
+  }
 }

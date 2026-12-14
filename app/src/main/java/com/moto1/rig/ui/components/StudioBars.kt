@@ -32,6 +32,7 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.GridOn
 import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.NearMe
 import androidx.compose.material.icons.filled.OpenWith
@@ -84,6 +85,7 @@ fun TopStudioBar(
   onRedo: () -> Unit,
   onSaveProject: () -> Unit,
   onExportZip: () -> Unit,
+  onRenderMp4: () -> Unit,
   onNewProject: () -> Unit,
   onToggleMode: () -> Unit,
   onOpenReferencePhoto: () -> Unit,
@@ -127,6 +129,34 @@ fun TopStudioBar(
           .testTag("project_title_button"),
     )
 
+    // Big "Render MP4" button
+    Box(
+      modifier =
+        Modifier
+          .padding(end = 4.dp)
+          .clip(RoundedCornerShape(7.dp))
+          .background(StudioTeal)
+          .clickable(onClick = onRenderMp4)
+          .padding(horizontal = 8.dp, vertical = 5.dp)
+          .testTag("top_render_mp4_button"),
+    ) {
+      Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        Icon(
+          imageVector = Icons.Filled.Movie,
+          contentDescription = "Render MP4",
+          tint = Color(0xFF06201C),
+          modifier = Modifier.size(14.dp),
+        )
+        Text(
+          text = "Render MP4",
+          color = Color(0xFF06201C),
+          fontSize = 10.sp,
+          fontWeight = FontWeight.ExtraBold,
+          maxLines = 1,
+        )
+      }
+    }
+
     // Mode badge (DRAW / ANIMATE)
     Box(
       modifier =
@@ -139,7 +169,7 @@ fun TopStudioBar(
             RoundedCornerShape(6.dp),
           )
           .clickable(onClick = onToggleMode)
-          .padding(horizontal = 8.dp, vertical = 4.dp)
+          .padding(horizontal = 7.dp, vertical = 4.dp)
           .testTag("mode_badge_button"),
     ) {
       Text(
@@ -214,14 +244,21 @@ fun TopStudioBar(
           },
         )
         DropdownMenuItem(
-          text = { Text("Export ZIP (Project + SVG)", color = StudioTeal, fontSize = 13.sp) },
+          text = { Text("Render / Export MP4 (720p)", color = StudioTeal, fontSize = 13.sp, fontWeight = FontWeight.Bold) },
+          onClick = {
+            menuExpanded = false
+            onRenderMp4()
+          },
+        )
+        DropdownMenuItem(
+          text = { Text("Export ZIP (Project + SVG)", color = StudioYellow, fontSize = 13.sp) },
           onClick = {
             menuExpanded = false
             onExportZip()
           },
         )
         DropdownMenuItem(
-          text = { Text("New Character", color = StudioText, fontSize = 13.sp) },
+          text = { Text("New Blank Character", color = StudioText, fontSize = 13.sp) },
           onClick = {
             menuExpanded = false
             onNewProject()
