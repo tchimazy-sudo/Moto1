@@ -58,6 +58,7 @@ import com.example.ui.theme.StudioTeal
 import com.example.ui.theme.StudioTealMuted
 import com.example.ui.theme.StudioText
 import com.example.ui.theme.StudioYellow
+import com.moto1.rig.engine.LayerOrderEngine
 import com.moto1.rig.engine.VectorMath
 import com.moto1.rig.model.ActiveTool
 import com.moto1.rig.model.EditorMode
@@ -96,9 +97,16 @@ private data class RenderableShape(
 
 private fun collectRenderableShapes(s: RigUiState): List<RenderableShape> {
   val list = mutableListOf<RenderableShape>()
+  val groupsById = s.project.layerGroups.associateBy { it.id }
   s.project.layers.forEach { layer ->
-    if (layer.isVisible) {
-      list.add(RenderableShape(layer, layer.opacity.coerceIn(0f, 1f), layer.isLocked))
+    if (LayerOrderEngine.isLayerEffectivelyVisible(layer, groupsById)) {
+      list.add(
+        RenderableShape(
+          layer = layer,
+          effectiveOpacity = layer.opacity.coerceIn(0f, 1f),
+          isEffectivelyLocked = LayerOrderEngine.isLayerEffectivelyLocked(layer, groupsById),
+        )
+      )
     }
   }
   s.project.switchGroups.forEach { group ->

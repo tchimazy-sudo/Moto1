@@ -200,7 +200,7 @@ object ToonziStore {
     return UserProfile(
       name = p.getString(KEY_PROFILE_NAME, null)?.takeIf { it.isNotBlank() } ?: "Tinotenda Arthur Chimhawi",
       avatarId = p.getString(KEY_PROFILE_AVATAR, null) ?: StudioAvatar.CHIBI.id,
-      bio = p.getString(KEY_PROFILE_BIO, null) ?: "2D vector & bone rig animator building characters in Toonzi.",
+      bio = p.getString(KEY_PROFILE_BIO, null) ?: "2D vector & bone rig animator building characters in Toonzity.",
       totalAnimations = p.getInt(KEY_TOTAL_ANIMATIONS, 1).coerceAtLeast(1),
     )
   }
@@ -391,7 +391,7 @@ object ToonziStore {
             projectName = o.getString("projectName"),
             fileName = o.getString("fileName"),
             filePath = o.getString("filePath"),
-            downloadsPath = o.optString("downloadsPath", "Downloads/MOTO1/"),
+            downloadsPath = o.optString("downloadsPath", "Downloads/Toonzity/"),
             exportedAtMs = o.optLong("exportedAtMs", 0L),
             durationMs = o.optInt("durationMs", 1000),
             fileSizeBytes = o.optLong("fileSizeBytes", 0L),
@@ -450,8 +450,8 @@ object ToonziStore {
         .concatToString()
     return Intent(Intent.ACTION_SENDTO).apply {
       data = Uri.fromParts("mailto", recipient, null)
-      putExtra(Intent.EXTRA_SUBJECT, "Toonzi v$APP_VERSION Support")
-      putExtra(Intent.EXTRA_TEXT, "Hi Tinotenda,\n\nI need help with Toonzi v$APP_VERSION:\n")
+      putExtra(Intent.EXTRA_SUBJECT, "Toonzity v$APP_VERSION Support")
+      putExtra(Intent.EXTRA_TEXT, "Hi Tinotenda,\n\nI need help with Toonzity v$APP_VERSION:\n")
     }
   }
 }

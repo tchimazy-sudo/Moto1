@@ -128,15 +128,27 @@ fun TopStudioBar(
     }
 
     Text(
+      text = "Toonzity",
+      color = StudioTeal,
+      fontSize = 13.sp,
+      fontWeight = FontWeight.ExtraBold,
+      maxLines = 1,
+      modifier =
+        Modifier
+          .padding(end = 4.dp)
+          .testTag("top_brand_title"),
+    )
+
+    Text(
       text = state.project.name,
       color = StudioText,
-      fontSize = 13.sp,
+      fontSize = 12.sp,
       fontWeight = FontWeight.SemiBold,
       maxLines = 1,
       overflow = TextOverflow.Ellipsis,
       modifier =
         Modifier
-          .widthIn(min = 56.dp, max = 96.dp)
+          .widthIn(min = 48.dp, max = 88.dp)
           .clip(RoundedCornerShape(6.dp))
           .clickable(onClick = onTitleClick)
           .padding(horizontal = 4.dp, vertical = 6.dp)
@@ -421,7 +433,7 @@ fun TopStudioBar(
           },
         )
         DropdownMenuItem(
-          text = { Text("About Toonzi", color = StudioMuted, fontSize = 13.sp) },
+          text = { Text("About Toonzity", color = StudioMuted, fontSize = 13.sp) },
           onClick = {
             menuExpanded = false
             onOpenAbout()

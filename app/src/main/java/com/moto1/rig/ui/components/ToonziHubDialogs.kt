@@ -601,15 +601,15 @@ fun AboutDialog(
       Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Icon(Icons.Filled.Info, contentDescription = null, tint = StudioTeal, modifier = Modifier.size(20.dp))
         Spacer(Modifier.width(6.dp))
-        Text("About Toonzi", color = dc.text, fontSize = 16.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+        Text("About Toonzity", color = dc.text, fontSize = 16.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
         IconButton(onClick = onDismiss, modifier = Modifier.size(32.dp)) {
           Icon(Icons.Filled.Close, contentDescription = "Close", tint = dc.muted)
         }
       }
-      Text("Toonzi v${ToonziStore.APP_VERSION}", color = StudioTeal, fontSize = 15.sp, fontWeight = FontWeight.ExtraBold)
-      Text("Created by Tinotenda Arthur Chimhawi", color = StudioYellow, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+      Text("Toonzity - Created by Tinotenda Arthur Chimhawi", color = StudioYellow, fontSize = 14.sp, fontWeight = FontWeight.ExtraBold)
+      Text("Version v${ToonziStore.APP_VERSION}", color = StudioTeal, fontSize = 12.sp, fontWeight = FontWeight.Bold)
       Text(
-        "2D vector drawing, Bezier sculpting, hierarchical bone rigging, expression switch layers, body presets, and offline 720p MP4 export studio.",
+        "2D vector drawing, Bezier sculpting, hierarchical bone rigging, layer grouping & drag reordering, expression switch layers, body presets, and offline 720p MP4 export studio.",
         color = dc.muted,
         fontSize = 12.sp,
       )
@@ -637,6 +637,8 @@ fun WhatsNewDialog(
   val dc = rememberDialogColors(isDarkMode)
   val changelog =
     listOf(
+      "Group Layer folders (rename, expand/collapse, add/remove, lock, hide, duplicate)",
+      "Drag-handle & Up/Down arrow layer reordering with real-time canvas Z-order",
       "Leaderboard with Today / This Week / All Time rankings & local likes",
       "Body Library with Stickman, Chibi, Human, Robot & Animal presets + sliders",
       "Drawing + Bone Eraser with drag-scrubbing and target filter",
@@ -659,7 +661,7 @@ fun WhatsNewDialog(
       Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Icon(Icons.Filled.NewReleases, contentDescription = null, tint = StudioYellow, modifier = Modifier.size(20.dp))
         Spacer(Modifier.width(6.dp))
-        Text("What's New • v${ToonziStore.APP_VERSION}", color = dc.text, fontSize = 15.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+        Text("What's New • Toonzity v${ToonziStore.APP_VERSION}", color = dc.text, fontSize = 15.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
         IconButton(onClick = onDismiss, modifier = Modifier.size(32.dp)) {
           Icon(Icons.Filled.Close, contentDescription = "Close", tint = dc.muted)
         }
@@ -713,7 +715,7 @@ fun UpdateCheckDialog(
         Icon(Icons.Filled.CheckCircle, contentDescription = null, tint = StudioTeal, modifier = Modifier.size(22.dp))
         Column {
           Text("You're up to date!", color = StudioTeal, fontSize = 14.sp, fontWeight = FontWeight.Bold)
-          Text("Toonzi v${ToonziStore.APP_VERSION} by Tinotenda Arthur Chimhawi is the latest version.", color = dc.text, fontSize = 11.sp)
+          Text("Toonzity v${ToonziStore.APP_VERSION} by Tinotenda Arthur Chimhawi is the latest version.", color = dc.text, fontSize = 11.sp)
         }
       }
       Button(

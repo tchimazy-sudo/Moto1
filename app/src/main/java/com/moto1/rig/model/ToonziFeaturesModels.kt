@@ -62,7 +62,7 @@ enum class AchievementId(val title: String, val description: String, val targetC
   FIRST_ANIMATION("First Animation", "Create or save your first animation", 1),
   TEN_ANIMATIONS("10 Animations", "Reach 10 created or saved animations", 10),
   FIRST_EXPORT("First Export", "Export your first MP4 or ZIP", 1),
-  TOP_10("Top 10", "Reach Top 10 on the Toonzi Leaderboard", 1),
+  TOP_10("Top 10", "Reach Top 10 on the Toonzity Leaderboard", 1),
 }
 
 data class AchievementStatus(
@@ -91,7 +91,7 @@ enum class StudioAvatar(
 data class UserProfile(
   val name: String = "Tinotenda Arthur Chimhawi",
   val avatarId: String = StudioAvatar.CHIBI.id,
-  val bio: String = "2D vector & bone rig animator building characters in Toonzi.",
+  val bio: String = "2D vector & bone rig animator building characters in Toonzity.",
   val totalAnimations: Int = 1,
 )
 

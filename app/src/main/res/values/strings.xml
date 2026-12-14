@@ -1,3 +1,4 @@
 <resources>
-    <string name="app_name">MOTO 1</string>
+    <string name="app_name">Toonzity</string>
+    <string name="app_short_name">Toonzity</string>
 </resources>

@@ -305,7 +305,7 @@ fun BottomTimeline(
       horizontalArrangement = Arrangement.spacedBy(5.dp),
     ) {
       Text(
-        text = "Toonzi v1.0.0 by Tinotenda Arthur Chimhawi",
+        text = "Toonzity v1.0.0 by Tinotenda Arthur Chimhawi",
         color = StudioMuted,
         fontSize = 9.5.sp,
         lineHeight = 11.sp,

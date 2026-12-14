@@ -63,6 +63,15 @@ data class VectorShapeLayer(
   val isVisible: Boolean = true,
   val isLocked: Boolean = false,
   val zDepth: Float = 0f,
+  val groupId: String? = null,
+)
+
+data class LayerGroupFolder(
+  val id: String,
+  val name: String,
+  val isExpanded: Boolean = true,
+  val isVisible: Boolean = true,
+  val isLocked: Boolean = false,
 )
 
 enum class SwitchKind {
@@ -152,6 +161,7 @@ data class RigProject(
   val stageHeight: Float = 480f,
   val durationMs: Int = 1000,
   val layers: List<VectorShapeLayer> = emptyList(),
+  val layerGroups: List<LayerGroupFolder> = emptyList(),
   val switchGroups: List<SwitchLayerGroup> = emptyList(),
   val bones: List<Bone> = emptyList(),
   val keyframes: List<Keyframe> = listOf(Keyframe(timeMs = 0)),
@@ -166,6 +176,7 @@ data class RigProject(
 
 data class ProjectSnapshot(
   val layers: List<VectorShapeLayer>,
+  val layerGroups: List<LayerGroupFolder> = emptyList(),
   val switchGroups: List<SwitchLayerGroup>,
   val bones: List<Bone>,
   val keyframes: List<Keyframe>,

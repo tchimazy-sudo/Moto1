@@ -154,11 +154,11 @@ fun MotoStudioScreen(
       onSaveProject = { viewModel.saveCurrentProject() },
       onExportZip = {
         val shareIntent = viewModel.exportProjectZipIntent()
-        context.startActivity(android.content.Intent.createChooser(shareIntent, "Export MOTO 1 Project ZIP"))
+        context.startActivity(android.content.Intent.createChooser(shareIntent, "Export Toonzity Project ZIP"))
       },
       onRenderMp4 = {
         viewModel.renderAndExportMp4 { shareIntent ->
-          context.startActivity(android.content.Intent.createChooser(shareIntent, "Save / Share MOTO 1 MP4"))
+          context.startActivity(android.content.Intent.createChooser(shareIntent, "Save / Share Toonzity MP4"))
         }
       },
       onNewProject = { viewModel.createNewProject() },
@@ -323,6 +323,21 @@ fun MotoStudioScreen(
       state = state,
       onDismiss = { viewModel.toggleSwitchLayerSheet(false) },
       onSelectLayer = { viewModel.selectLayer(it) },
+      onToggleMultiSelectLayer = { viewModel.toggleMultiSelectLayer(it) },
+      onGroupSelectedLayers = { name -> viewModel.groupSelectedLayers(name) },
+      onToggleGroupExpanded = { viewModel.toggleLayerGroupExpanded(it) },
+      onRenameGroup = { gId, name -> viewModel.renameLayerGroup(gId, name) },
+      onToggleGroupVisible = { viewModel.toggleLayerGroupVisibility(it) },
+      onToggleGroupLock = { viewModel.toggleLayerGroupLock(it) },
+      onDuplicateGroup = { viewModel.duplicateLayerGroup(it) },
+      onUngroupFolder = { viewModel.ungroupLayerFolder(it) },
+      onDeleteGroup = { viewModel.deleteLayerGroup(it) },
+      onAddNewLayerInGroup = { viewModel.addNewLayerInGroup(it) },
+      onAddExistingLayerToGroup = { lId, gId -> viewModel.addExistingLayerToGroup(lId, gId) },
+      onRemoveLayerFromGroup = { viewModel.removeLayerFromGroup(it) },
+      onDuplicateLayer = { viewModel.duplicateLayer(it) },
+      onBeginLayerDrag = { viewModel.pushUndoSnapshot() },
+      onMoveLayerRow = { rowKey, up, pushUndo -> viewModel.moveLayerRowStep(rowKey, up, pushUndo) },
       onToggleVisible = { viewModel.toggleLayerVisibility(it) },
       onToggleLock = { viewModel.toggleLayerLock(it) },
       onSetLayerOpacity = { id, op -> viewModel.setLayerOpacity(id, op) },
@@ -350,7 +365,7 @@ fun MotoStudioScreen(
       },
       onExportZip = {
         val shareIntent = viewModel.exportProjectZipIntent()
-        context.startActivity(android.content.Intent.createChooser(shareIntent, "Export MOTO 1 Project ZIP"))
+        context.startActivity(android.content.Intent.createChooser(shareIntent, "Export Toonzity Project ZIP"))
       },
     )
   }
@@ -381,12 +396,12 @@ fun MotoStudioScreen(
       onSaveCurrent = { viewModel.saveCurrentProject() },
       onExportMp4 = {
         viewModel.renderAndExportMp4 { shareIntent ->
-          context.startActivity(android.content.Intent.createChooser(shareIntent, "Save / Share MOTO 1 MP4"))
+          context.startActivity(android.content.Intent.createChooser(shareIntent, "Save / Share Toonzity MP4"))
         }
       },
       onExportZip = {
         val shareIntent = viewModel.exportProjectZipIntent()
-        context.startActivity(android.content.Intent.createChooser(shareIntent, "Export MOTO 1 Project ZIP"))
+        context.startActivity(android.content.Intent.createChooser(shareIntent, "Export Toonzity Project ZIP"))
       },
       onCreateNew = { viewModel.createNewProject() },
       onLoadProject = { viewModel.loadProject(it) },
@@ -425,7 +440,7 @@ fun MotoStudioScreen(
       state = state,
       onRedownload = { entry ->
         viewModel.redownloadExportItem(entry) { shareIntent ->
-          context.startActivity(android.content.Intent.createChooser(shareIntent, "Save / Share MOTO 1 MP4"))
+          context.startActivity(android.content.Intent.createChooser(shareIntent, "Save / Share Toonzity MP4"))
         }
       },
       onDeleteEntry = { viewModel.deleteExportItem(it) },

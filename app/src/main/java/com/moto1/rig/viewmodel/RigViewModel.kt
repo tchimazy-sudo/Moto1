@@ -11,6 +11,7 @@ import androidx.lifecycle.viewModelScope
 import android.media.AudioManager
 import android.media.ToneGenerator
 import com.moto1.rig.engine.BodyPresetGenerator
+import com.moto1.rig.engine.LayerOrderEngine
 import com.moto1.rig.engine.LeaderboardSnapshot
 import com.moto1.rig.engine.Mp4VideoExporter
 import com.moto1.rig.engine.ProjectSerializer
@@ -33,6 +34,7 @@ import com.moto1.rig.model.EditorMode
 import com.moto1.rig.model.EraserTarget
 import com.moto1.rig.model.ExportHistoryEntry
 import com.moto1.rig.model.Keyframe
+import com.moto1.rig.model.LayerGroupFolder
 import com.moto1.rig.model.LeaderboardFilter
 import com.moto1.rig.model.PointMode
 import com.moto1.rig.model.ProjectSnapshot
@@ -73,6 +75,7 @@ data class RigUiState(
   val editorMode: EditorMode = EditorMode.ANIMATE,
   val activeTool: ActiveTool = ActiveTool.SELECT,
   val selectedLayerId: String? = null,
+  val multiSelectedLayerIds: Set<String> = emptySet(),
   val selectedSwitchGroupId: String? = null,
   val selectedPointId: String? = null,
   val selectedBoneId: String? = null,
@@ -263,6 +266,7 @@ class RigViewModel(application: Application) : AndroidViewModel(application) {
     val snap =
       ProjectSnapshot(
         layers = s.project.layers,
+        layerGroups = s.project.layerGroups,
         switchGroups = s.project.switchGroups,
         bones = s.project.bones,
         keyframes = s.project.keyframes,
@@ -283,6 +287,7 @@ class RigViewModel(application: Application) : AndroidViewModel(application) {
     redoStack.addLast(
       ProjectSnapshot(
         layers = s.project.layers,
+        layerGroups = s.project.layerGroups,
         switchGroups = s.project.switchGroups,
         bones = s.project.bones,
         keyframes = s.project.keyframes,
@@ -298,6 +303,7 @@ class RigViewModel(application: Application) : AndroidViewModel(application) {
         project =
           it.project.copy(
             layers = prev.layers,
+            layerGroups = prev.layerGroups,
             switchGroups = prev.switchGroups,
             bones = prev.bones,
             keyframes = prev.keyframes,
@@ -321,6 +327,7 @@ class RigViewModel(application: Application) : AndroidViewModel(application) {
     undoStack.addLast(
       ProjectSnapshot(
         layers = s.project.layers,
+        layerGroups = s.project.layerGroups,
         switchGroups = s.project.switchGroups,
         bones = s.project.bones,
         keyframes = s.project.keyframes,
@@ -336,6 +343,7 @@ class RigViewModel(application: Application) : AndroidViewModel(application) {
         project =
           it.project.copy(
             layers = next.layers,
+            layerGroups = next.layerGroups,
             switchGroups = next.switchGroups,
             bones = next.bones,
             keyframes = next.keyframes,
@@ -1104,8 +1112,13 @@ class RigViewModel(application: Application) : AndroidViewModel(application) {
         }
       }
 
+      val groupsById = s.project.layerGroups.associateBy { it.id }
       for (layer in s.project.layers.reversed()) {
-        if (!layer.isVisible || layer.isLocked) continue
+        if (!LayerOrderEngine.isLayerEffectivelyVisible(layer, groupsById) ||
+          LayerOrderEngine.isLayerEffectivelyLocked(layer, groupsById)
+        ) {
+          continue
+        }
         val posedPts = VectorMath.evaluatePosedPoints(layer, posedBones)
         val hit = VectorMath.eraseVectorShapeAt(layer, posedPts, stagePos, hitRadius) ?: continue
         if (hit.distance < bestDrawingDist) {
@@ -1458,6 +1471,211 @@ class RigViewModel(application: Application) : AndroidViewModel(application) {
         selectedLayerId = newLayer.id,
         selectedSwitchGroupId = null,
         selectedPointId = null,
+      )
+    }
+  }
+
+  // --- LAYER GROUPING & REORDERING ---
+
+  fun toggleMultiSelectLayer(layerId: String) {
+    _uiState.update { s ->
+      val next =
+        if (s.multiSelectedLayerIds.contains(layerId)) s.multiSelectedLayerIds - layerId
+        else s.multiSelectedLayerIds + layerId
+      s.copy(multiSelectedLayerIds = next)
+    }
+  }
+
+  fun clearMultiSelectLayers() {
+    _uiState.update { it.copy(multiSelectedLayerIds = emptySet()) }
+  }
+
+  fun groupSelectedLayers(groupName: String) {
+    val s = _uiState.value
+    if (s.multiSelectedLayerIds.size < 2) {
+      _uiState.update { it.copy(statusMessage = "Select 2+ layers using check circles to group") }
+      return
+    }
+    pushUndoSnapshot()
+    val (nextLayers, nextGroups) =
+      LayerOrderEngine.groupSelectedLayers(
+        layers = s.project.layers,
+        layerGroups = s.project.layerGroups,
+        selectedLayerIds = s.multiSelectedLayerIds,
+        groupName = groupName,
+      )
+    _uiState.update {
+      it.copy(
+        project = it.project.copy(layers = nextLayers, layerGroups = nextGroups),
+        multiSelectedLayerIds = emptySet(),
+        statusMessage = "Created group '${nextGroups.firstOrNull()?.name ?: groupName}'",
+      )
+    }
+  }
+
+  fun toggleLayerGroupExpanded(groupId: String) {
+    _uiState.update { s ->
+      val updated =
+        s.project.layerGroups.map { g ->
+          if (g.id == groupId) g.copy(isExpanded = !g.isExpanded) else g
+        }
+      s.copy(project = s.project.copy(layerGroups = updated))
+    }
+  }
+
+  fun renameLayerGroup(groupId: String, newName: String) {
+    val clean = newName.trim().ifBlank { return }
+    pushUndoSnapshot()
+    _uiState.update { s ->
+      val updated = s.project.layerGroups.map { g -> if (g.id == groupId) g.copy(name = clean) else g }
+      s.copy(project = s.project.copy(layerGroups = updated), statusMessage = "Renamed group '$clean'")
+    }
+  }
+
+  fun toggleLayerGroupVisibility(groupId: String) {
+    pushUndoSnapshot()
+    _uiState.update { s ->
+      val updated = s.project.layerGroups.map { g -> if (g.id == groupId) g.copy(isVisible = !g.isVisible) else g }
+      s.copy(project = s.project.copy(layerGroups = updated))
+    }
+  }
+
+  fun toggleLayerGroupLock(groupId: String) {
+    pushUndoSnapshot()
+    _uiState.update { s ->
+      val updated = s.project.layerGroups.map { g -> if (g.id == groupId) g.copy(isLocked = !g.isLocked) else g }
+      s.copy(project = s.project.copy(layerGroups = updated))
+    }
+  }
+
+  fun duplicateLayer(layerId: String) {
+    val s = _uiState.value
+    pushUndoSnapshot()
+    val (nextLayers, cloned) = LayerOrderEngine.duplicateLayer(s.project.layers, s.project.layerGroups, layerId)
+    if (cloned != null) {
+      _uiState.update {
+        it.copy(
+          project = it.project.copy(layers = nextLayers),
+          selectedLayerId = cloned.id,
+          statusMessage = "Duplicated '${cloned.name}'",
+        )
+      }
+    }
+  }
+
+  fun duplicateLayerGroup(groupId: String) {
+    val s = _uiState.value
+    pushUndoSnapshot()
+    val (nextLayers, nextGroups, clonedGroup) =
+      LayerOrderEngine.duplicateGroup(s.project.layers, s.project.layerGroups, groupId)
+    if (clonedGroup != null) {
+      _uiState.update {
+        it.copy(
+          project = it.project.copy(layers = nextLayers, layerGroups = nextGroups),
+          statusMessage = "Duplicated group '${clonedGroup.name}'",
+        )
+      }
+    }
+  }
+
+  fun ungroupLayerFolder(groupId: String) {
+    val s = _uiState.value
+    pushUndoSnapshot()
+    val nextLayers = s.project.layers.map { if (it.groupId == groupId) it.copy(groupId = null) else it }
+    val nextGroups = s.project.layerGroups.filterNot { it.id == groupId }
+    _uiState.update {
+      it.copy(
+        project = it.project.copy(layers = nextLayers, layerGroups = nextGroups),
+        statusMessage = "Ungrouped layers",
+      )
+    }
+  }
+
+  fun deleteLayerGroup(groupId: String) {
+    val s = _uiState.value
+    pushUndoSnapshot()
+    val nextLayers = s.project.layers.filterNot { it.groupId == groupId }
+    val nextGroups = s.project.layerGroups.filterNot { it.id == groupId }
+    val nextSel = if (nextLayers.any { it.id == s.selectedLayerId }) s.selectedLayerId else nextLayers.lastOrNull()?.id
+    _uiState.update {
+      it.copy(
+        project = it.project.copy(layers = nextLayers, layerGroups = nextGroups),
+        selectedLayerId = nextSel,
+        multiSelectedLayerIds = it.multiSelectedLayerIds.filter { id -> nextLayers.any { l -> l.id == id } }.toSet(),
+        statusMessage = "Deleted group",
+      )
+    }
+  }
+
+  fun addExistingLayerToGroup(layerId: String, groupId: String) {
+    val s = _uiState.value
+    pushUndoSnapshot()
+    val nextLayers = LayerOrderEngine.addLayerToGroup(s.project.layers, s.project.layerGroups, layerId, groupId)
+    val nextGroups = s.project.layerGroups.map { if (it.id == groupId) it.copy(isExpanded = true) else it }
+    _uiState.update {
+      it.copy(
+        project = it.project.copy(layers = nextLayers, layerGroups = nextGroups),
+        statusMessage = "Added layer to group",
+      )
+    }
+  }
+
+  fun addNewLayerInGroup(groupId: String) {
+    val s = _uiState.value
+    pushUndoSnapshot()
+    val oval = VectorMath.createSixPointOval(center = Vec2(0f, 0f), rx = 64f, ry = 48f)
+    val restBones = VectorMath.resolveBones(s.project.bones)
+    val newLayer =
+      VectorMath.bindLayerToNearestBones(
+        VectorShapeLayer(
+          id = VectorMath.newId(),
+          name = "Layer ${s.project.layers.size + 1}",
+          points = oval,
+          isClosed = true,
+          strokeColorArgb = s.strokeColorArgb,
+          strokeWidth = s.strokeWidth,
+          fillColorArgb = s.fillColorArgb,
+          groupId = groupId,
+        ),
+        restBones,
+      )
+    val combined = LayerOrderEngine.addLayerToGroup(s.project.layers + newLayer, s.project.layerGroups, newLayer.id, groupId)
+    val nextGroups = s.project.layerGroups.map { if (it.id == groupId) it.copy(isExpanded = true) else it }
+    _uiState.update {
+      it.copy(
+        project = it.project.copy(layers = combined, layerGroups = nextGroups),
+        selectedLayerId = newLayer.id,
+        statusMessage = "Added new layer in group",
+      )
+    }
+  }
+
+  fun removeLayerFromGroup(layerId: String) {
+    val s = _uiState.value
+    pushUndoSnapshot()
+    val nextLayers = LayerOrderEngine.removeLayerFromGroup(s.project.layers, s.project.layerGroups, layerId)
+    _uiState.update {
+      it.copy(
+        project = it.project.copy(layers = nextLayers),
+        statusMessage = "Removed layer from group",
+      )
+    }
+  }
+
+  fun moveLayerRowStep(rowKey: String, moveUpInList: Boolean, pushUndo: Boolean = true) {
+    val s = _uiState.value
+    val (nextLayers, nextGroups) =
+      LayerOrderEngine.moveRowStep(
+        layers = s.project.layers,
+        layerGroups = s.project.layerGroups,
+        rowKey = rowKey,
+        moveUpInList = moveUpInList,
+      )
+    if (nextLayers == s.project.layers && nextGroups == s.project.layerGroups) return
+    if (pushUndo) pushUndoSnapshot()
+    _uiState.update {
+      it.copy(
+        project = it.project.copy(layers = nextLayers, layerGroups = nextGroups),
       )
     }
   }
@@ -1970,6 +2188,7 @@ class RigViewModel(application: Application) : AndroidViewModel(application) {
         editorMode = EditorMode.DRAW,
         activeTool = ActiveTool.PEN,
         selectedLayerId = null,
+        multiSelectedLayerIds = emptySet(),
         selectedSwitchGroupId = null,
         selectedBoneId = null,
         selectedPointId = null,
@@ -2000,6 +2219,7 @@ class RigViewModel(application: Application) : AndroidViewModel(application) {
       it.copy(
         project = project,
         selectedLayerId = project.layers.firstOrNull()?.id,
+        multiSelectedLayerIds = emptySet(),
         selectedSwitchGroupId = null,
         selectedBoneId = project.bones.firstOrNull()?.id,
         selectedPointId = null,

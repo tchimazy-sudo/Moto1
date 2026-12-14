@@ -22,6 +22,6 @@ dependencyResolutionManagement {
   }
 }
 
-rootProject.name = "MOTO 1"
+rootProject.name = "Toonzity"
 
 include(":app")

@@ -5,6 +5,7 @@ import android.graphics.Bitmap
 import com.moto1.rig.model.Bone
 import com.moto1.rig.model.BonePose
 import com.moto1.rig.model.Keyframe
+import com.moto1.rig.model.LayerGroupFolder
 import com.moto1.rig.model.PointMode
 import com.moto1.rig.model.ResolvedBone
 import com.moto1.rig.model.RigProject
@@ -37,6 +38,7 @@ object ProjectSerializer {
     lObj.put("isVisible", layer.isVisible)
     lObj.put("isLocked", layer.isLocked)
     lObj.put("zDepth", layer.zDepth.toDouble())
+    lObj.put("groupId", layer.groupId ?: JSONObject.NULL)
 
     val ptsArr = JSONArray()
     layer.points.forEach { pt ->
@@ -89,6 +91,7 @@ object ProjectSerializer {
       isVisible = lObj.optBoolean("isVisible", true),
       isLocked = lObj.optBoolean("isLocked", false),
       zDepth = lObj.optDouble("zDepth", 0.0).toFloat(),
+      groupId = if (lObj.isNull("groupId")) null else lObj.optString("groupId").takeIf { it.isNotBlank() },
     )
   }
 
@@ -111,6 +114,20 @@ object ProjectSerializer {
     val layersArr = JSONArray()
     project.layers.forEach { layer -> layersArr.put(serializeLayer(layer)) }
     root.put("layers", layersArr)
+
+    val layerGroupsArr = JSONArray()
+    project.layerGroups.forEach { grp ->
+      layerGroupsArr.put(
+        JSONObject().apply {
+          put("id", grp.id)
+          put("name", grp.name)
+          put("isExpanded", grp.isExpanded)
+          put("isVisible", grp.isVisible)
+          put("isLocked", grp.isLocked)
+        }
+      )
+    }
+    root.put("layerGroups", layerGroupsArr)
 
     val switchArr = JSONArray()
     project.switchGroups.forEach { group ->
@@ -201,6 +218,21 @@ object ProjectSerializer {
         layers.add(deserializeLayer(layersArr.getJSONObject(i), restResolved))
       }
 
+      val layerGroups = mutableListOf<LayerGroupFolder>()
+      val lgArr = root.optJSONArray("layerGroups") ?: JSONArray()
+      for (i in 0 until lgArr.length()) {
+        val gObj = lgArr.getJSONObject(i)
+        layerGroups.add(
+          LayerGroupFolder(
+            id = gObj.getString("id"),
+            name = gObj.optString("name", "Group"),
+            isExpanded = gObj.optBoolean("isExpanded", true),
+            isVisible = gObj.optBoolean("isVisible", true),
+            isLocked = gObj.optBoolean("isLocked", false),
+          )
+        )
+      }
+
       val switchGroups = mutableListOf<SwitchLayerGroup>()
       val switchArr = root.optJSONArray("switchGroups") ?: JSONArray()
       for (i in 0 until switchArr.length()) {
@@ -277,6 +309,7 @@ object ProjectSerializer {
         stageHeight = root.optDouble("stageHeight", 480.0).toFloat(),
         durationMs = root.optInt("durationMs", 1000),
         layers = layers,
+        layerGroups = layerGroups,
         switchGroups = switchGroups,
         bones = bones,
         keyframes = kfs.ifEmpty { listOf(Keyframe(0)) },
@@ -338,7 +371,8 @@ object ProjectSerializer {
     )
     sb.append("\n  <rect x=\"${-halfW}\" y=\"${-halfH}\" width=\"${project.stageWidth}\" height=\"${project.stageHeight}\" fill=\"#111111\"/>\n")
 
-    project.layers.filter { it.isVisible }.forEach { layer ->
+    val groupsById = project.layerGroups.associateBy { it.id }
+    project.layers.filter { LayerOrderEngine.isLayerEffectivelyVisible(it, groupsById) }.forEach { layer ->
       appendShapeSvg(sb, layer, resolved, layer.opacity)
     }
 
@@ -356,7 +390,7 @@ object ProjectSerializer {
 
   private fun buildManifest(project: RigProject): String {
     val sb = StringBuilder()
-    sb.appendLine("MOTO 1 Rig Export")
+    sb.appendLine("Toonzity Rig Export")
     sb.appendLine("Project: ${project.name}")
     sb.appendLine("Duration: ${project.durationMs}ms (${project.keyframes.size} keyframes)")
     sb.appendLine("Bones: ${project.bones.size}")
@@ -377,7 +411,7 @@ object ProjectSerializer {
 
   fun exportProjectZip(context: Context, project: RigProject): File {
     val exportDir = File(context.cacheDir, "exports").apply { mkdirs() }
-    val safeName = project.name.replace(Regex("[^a-zA-Z0-9_-]"), "_").ifBlank { "moto1_project" }
+    val safeName = project.name.replace(Regex("[^a-zA-Z0-9_-]"), "_").ifBlank { "toonzity_project" }
     val zipFile = File(exportDir, "${safeName}_rig.zip")
     ZipOutputStream(FileOutputStream(zipFile)).use { zos ->
       zos.putNextEntry(ZipEntry("project.json"))

@@ -45,7 +45,7 @@ object Mp4VideoExporter {
     isCancelled: () -> Boolean = { false },
   ): Mp4ExportResult {
     val exportDir = File(context.cacheDir, "exports").apply { mkdirs() }
-    val safeName = project.name.replace(Regex("[^a-zA-Z0-9_-]"), "_").ifBlank { "moto1_animation" }
+    val safeName = project.name.replace(Regex("[^a-zA-Z0-9_-]"), "_").ifBlank { "toonzity_animation" }
     val fileName = "${safeName}_${System.currentTimeMillis()}.mp4"
     val cacheFile = File(exportDir, fileName)
 
@@ -389,7 +389,8 @@ object Mp4VideoExporter {
       }
     }
 
-    project.layers.filter { it.isVisible }.forEach { layer ->
+    val groupsById = project.layerGroups.associateBy { it.id }
+    project.layers.filter { LayerOrderEngine.isLayerEffectivelyVisible(it, groupsById) }.forEach { layer ->
       drawShape(layer, layer.opacity.coerceIn(0f, 1f))
     }
 
@@ -412,7 +413,7 @@ object Mp4VideoExporter {
         ContentValues().apply {
           put(MediaStore.MediaColumns.DISPLAY_NAME, fileName)
           put(MediaStore.MediaColumns.MIME_TYPE, "video/mp4")
-          put(MediaStore.MediaColumns.RELATIVE_PATH, "${Environment.DIRECTORY_DOWNLOADS}/MOTO1")
+          put(MediaStore.MediaColumns.RELATIVE_PATH, "${Environment.DIRECTORY_DOWNLOADS}/Toonzity")
           put(MediaStore.MediaColumns.IS_PENDING, 1)
         }
       val resolver = context.contentResolver
@@ -427,16 +428,16 @@ object Mp4VideoExporter {
           values.clear()
           values.put(MediaStore.MediaColumns.IS_PENDING, 0)
           resolver.update(uri, values, null, null)
-          return "Downloads/MOTO1/$fileName" to uri
+          return "Downloads/Toonzity/$fileName" to uri
         } catch (_: Exception) {
           runCatching { resolver.delete(uri, null, null) }
         }
       }
     }
 
-    val fallbackDir = File(context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS), "MOTO1").apply { mkdirs() }
+    val fallbackDir = File(context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS), "Toonzity").apply { mkdirs() }
     val dest = File(fallbackDir, fileName)
     sourceFile.copyTo(dest, overwrite = true)
-    return "Downloads/MOTO1/$fileName" to null
+    return "Downloads/Toonzity/$fileName" to null
   }
 }
