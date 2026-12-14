@@ -1,0 +1,792 @@
+package com.moto1.rig.ui.components
+
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import kotlin.math.min
+import kotlin.math.roundToInt
+import com.example.ui.theme.StudioBg
+import com.example.ui.theme.StudioBlue
+import com.example.ui.theme.StudioCyan
+import com.example.ui.theme.StudioPanel
+import com.example.ui.theme.StudioTeal
+import com.example.ui.theme.StudioText
+import com.example.ui.theme.StudioYellow
+import com.moto1.rig.engine.VectorMath
+import com.moto1.rig.model.ActiveTool
+import com.moto1.rig.model.EditorMode
+import com.moto1.rig.model.PointMode
+import com.moto1.rig.model.ResolvedBone
+import com.moto1.rig.model.Vec2
+import com.moto1.rig.model.VectorPoint
+import com.moto1.rig.viewmodel.RigUiState
+import com.moto1.rig.viewmodel.ShapePreview
+import kotlin.math.abs
+import kotlin.math.hypot
+
+private enum class DragTarget {
+  NONE,
+  HANDLE_IN,
+  HANDLE_OUT,
+  VECTOR_POINT,
+  BONE_HEAD,
+  BONE_TAIL,
+  NEW_BONE,
+  NEW_SHAPE,
+  MOVE_LAYER,
+  PAN_CANVAS,
+}
+
+@Composable
+fun RigCanvas(
+  state: RigUiState,
+  onBeginTransaction: () -> Unit,
+  onAddPenPoint: (Vec2) -> Unit,
+  onSelectPoint: (String, String?) -> Unit,
+  onMovePointTo: (String, String, Vec2) -> Unit,
+  onMoveBezierHandle: (String, String, Boolean, Vec2) -> Unit,
+  onTogglePointSharpSmooth: (String, String) -> Unit,
+  onInsertPointOnSegment: (String, Vec2) -> Boolean,
+  onUpdateShapePreview: (ShapePreview?) -> Unit,
+  onCommitShapePreview: (ShapePreview) -> Unit,
+  onMoveLayerBy: (String, Vec2) -> Unit,
+  onEraseAt: (Vec2) -> Unit,
+  onAddBone: (Vec2, Vec2) -> Unit,
+  onSelectBone: (String?) -> Unit,
+  onPoseBoneToTarget: (String, Vec2, Boolean) -> Unit,
+  onSelectLayer: (String) -> Unit,
+  onPanBy: (Vec2) -> Unit,
+  onZoomBy: (Float) -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  val latestState by rememberUpdatedState(state)
+  val density = LocalDensity.current
+  val hitRadiusScreenPx = with(density) { 22.dp.toPx() }
+  val doubleTapSlopPx = with(density) { 28.dp.toPx() }
+
+  var boneDraft by remember { mutableStateOf<Pair<Vec2, Vec2>?>(null) }
+
+  // Double-tap tracker across gestures
+  var lastTapTimeMs by remember { mutableStateOf(0L) }
+  var lastTapScreenPos by remember { mutableStateOf(Offset.Zero) }
+
+  val posedBones =
+    remember(state.project.bones, state.project.keyframes, state.currentTimeMs, state.liveBonePoses) {
+      val poses =
+        if (state.liveBonePoses.isNotEmpty()) state.liveBonePoses
+        else VectorMath.interpolateBonePoses(state.project.bones, state.project.keyframes, state.currentTimeMs)
+      VectorMath.resolveBones(state.project.bones, poses)
+    }
+
+  Box(
+    modifier =
+      modifier
+        .background(Color(0xFF131316))
+        .testTag("rig_canvas"),
+  ) {
+    Canvas(
+      modifier =
+        Modifier
+          .fillMaxSize()
+          .pointerInput(Unit) {
+            awaitEachGesture {
+              val firstDown = awaitFirstDown(requireUnconsumed = false)
+              val downTime = System.currentTimeMillis()
+              val downScreen = firstDown.position
+              val s = latestState
+              val center = Offset(size.width / 2f + s.panOffset.x, size.height / 2f + s.panOffset.y)
+
+              fun toStage(scr: Offset): Vec2 = Vec2((scr.x - center.x) / s.zoom, (scr.y - center.y) / s.zoom)
+              fun toScreen(stg: Vec2): Offset = Offset(center.x + stg.x * s.zoom, center.y + stg.y * s.zoom)
+
+              val downStage = toStage(downScreen)
+              val isDoubleTap =
+                (downTime - lastTapTimeMs) < 340L &&
+                  hypot(downScreen.x - lastTapScreenPos.x, downScreen.y - lastTapScreenPos.y) < doubleTapSlopPx
+
+              val currentPoses =
+                if (s.liveBonePoses.isNotEmpty()) s.liveBonePoses
+                else VectorMath.interpolateBonePoses(s.project.bones, s.project.keyframes, s.currentTimeMs)
+              val currentResolvedBones = VectorMath.resolveBones(s.project.bones, currentPoses)
+
+              // Hit testing
+              var dragTarget = DragTarget.NONE
+              var targetLayerId = ""
+              var targetPointId = ""
+              var targetBoneId = ""
+              var moved = false
+              var transactionStarted = false
+              var freehandList = mutableListOf(downStage)
+              var shapeStart = downStage
+
+              fun ensureTransaction() {
+                if (!transactionStarted) {
+                  transactionStarted = true
+                  onBeginTransaction()
+                }
+              }
+
+              // 1. Check Bezier handles on selected point / selected layer (if in DRAW or SELECT)
+              val allowVectorHit = s.activeTool != ActiveTool.BONE && s.activeTool != ActiveTool.ERASER
+              if (allowVectorHit && (s.editorMode == EditorMode.DRAW || s.activeTool == ActiveTool.SELECT || s.activeTool == ActiveTool.PEN)) {
+                val activeLayer = s.project.layers.find { it.id == s.selectedLayerId && it.isVisible && !it.isLocked }
+                if (activeLayer != null) {
+                  val posedPts = VectorMath.evaluatePosedPoints(activeLayer, currentResolvedBones)
+                  val handleCandidates =
+                    if (s.selectedPointId != null) {
+                      posedPts.filter { it.id == s.selectedPointId } + posedPts.filter { it.id != s.selectedPointId }
+                    } else posedPts
+
+                  for (pt in handleCandidates) {
+                    val hInScreen = toScreen(pt.pos + pt.handleIn)
+                    val hOutScreen = toScreen(pt.pos + pt.handleOut)
+                    if (pt.handleIn.length() > 1f && hypot(downScreen.x - hInScreen.x, downScreen.y - hInScreen.y) <= hitRadiusScreenPx) {
+                      dragTarget = DragTarget.HANDLE_IN
+                      targetLayerId = activeLayer.id
+                      targetPointId = pt.id
+                      onSelectPoint(activeLayer.id, pt.id)
+                      break
+                    }
+                    if (pt.handleOut.length() > 1f && hypot(downScreen.x - hOutScreen.x, downScreen.y - hOutScreen.y) <= hitRadiusScreenPx) {
+                      dragTarget = DragTarget.HANDLE_OUT
+                      targetLayerId = activeLayer.id
+                      targetPointId = pt.id
+                      onSelectPoint(activeLayer.id, pt.id)
+                      break
+                    }
+                  }
+                }
+              }
+
+              // 2. Check Vector Points (blue circles)
+              if (dragTarget == DragTarget.NONE && allowVectorHit &&
+                (s.editorMode == EditorMode.DRAW || s.activeTool == ActiveTool.SELECT || s.activeTool == ActiveTool.PEN)
+              ) {
+                outer@ for (layer in s.project.layers.reversed()) {
+                  if (!layer.isVisible || layer.isLocked) continue
+                  val posedPts = VectorMath.evaluatePosedPoints(layer, currentResolvedBones)
+                  for (pt in posedPts) {
+                    val ptScr = toScreen(pt.pos)
+                    if (hypot(downScreen.x - ptScr.x, downScreen.y - ptScr.y) <= hitRadiusScreenPx) {
+                      dragTarget = DragTarget.VECTOR_POINT
+                      targetLayerId = layer.id
+                      targetPointId = pt.id
+                      onSelectPoint(layer.id, pt.id)
+                      break@outer
+                    }
+                  }
+                }
+              }
+
+              // 3. Check Bones when in ANIMATE mode or BONE tool
+              if (dragTarget == DragTarget.NONE && s.showBones && (s.activeTool == ActiveTool.BONE || s.editorMode == EditorMode.ANIMATE)) {
+                if (s.activeTool == ActiveTool.BONE) {
+                  dragTarget = DragTarget.NEW_BONE
+                  boneDraft = downStage to downStage
+                } else {
+                  val hitBone =
+                    currentResolvedBones.values.minByOrNull { rb ->
+                      VectorMath.perpendicularDistance(downStage, rb.worldHead, rb.worldTail)
+                    }
+                  if (hitBone != null &&
+                    VectorMath.perpendicularDistance(downStage, hitBone.worldHead, hitBone.worldTail) * s.zoom <= hitRadiusScreenPx * 1.15f
+                  ) {
+                    targetBoneId = hitBone.bone.id
+                    onSelectBone(targetBoneId)
+                    val headDist = hitBone.worldHead.distanceTo(downStage) * s.zoom
+                    dragTarget =
+                      if (hitBone.bone.parentId == null && headDist <= hitRadiusScreenPx) DragTarget.BONE_HEAD
+                      else DragTarget.BONE_TAIL
+                  }
+                }
+              }
+
+              // 4. Check Shape / Move / Pen / Pan fallback
+              if (dragTarget == DragTarget.NONE) {
+                dragTarget =
+                  when (s.activeTool) {
+                    ActiveTool.LINE,
+                    ActiveTool.RECTANGLE,
+                    ActiveTool.ELLIPSE,
+                    ActiveTool.FREEHAND -> {
+                      shapeStart = downStage
+                      DragTarget.NEW_SHAPE
+                    }
+                    ActiveTool.MOVE -> {
+                      if (s.selectedLayerId != null) DragTarget.MOVE_LAYER else DragTarget.PAN_CANVAS
+                    }
+                    ActiveTool.BONE -> {
+                      boneDraft = downStage to downStage
+                      DragTarget.NEW_BONE
+                    }
+                    ActiveTool.ERASER -> DragTarget.NONE
+                    ActiveTool.PEN -> DragTarget.NONE
+                    ActiveTool.SELECT -> DragTarget.PAN_CANVAS
+                  }
+              }
+
+              // Drag / Multi-touch tracking loop
+              var prevCentroid: Offset? = null
+              var prevSpread = 0f
+
+              while (true) {
+                val event = awaitPointerEvent()
+                val pressed = event.changes.filter { it.pressed }
+                if (pressed.isEmpty()) break
+
+                if (pressed.size >= 2) {
+                  // Pinch-to-zoom & Two-finger pan
+                  val p0 = pressed[0].position
+                  val p1 = pressed[1].position
+                  val centroid = Offset((p0.x + p1.x) * 0.5f, (p0.y + p1.y) * 0.5f)
+                  val spread = hypot(p1.x - p0.x, p1.y - p0.y).coerceAtLeast(10f)
+                  if (prevCentroid != null && prevSpread > 0f) {
+                    val panDelta = centroid - prevCentroid!!
+                    val zoomFactor = spread / prevSpread
+                    onPanBy(Vec2(panDelta.x, panDelta.y))
+                    if (abs(zoomFactor - 1f) > 0.004f) {
+                      onZoomBy(zoomFactor)
+                    }
+                  }
+                  prevCentroid = centroid
+                  prevSpread = spread
+                  moved = true
+                  boneDraft = null
+                  onUpdateShapePreview(null)
+                  pressed.forEach { it.consume() }
+                  continue
+                }
+
+                prevCentroid = null
+                prevSpread = 0f
+                val change = pressed.first()
+                val curScreen = change.position
+                val deltaScreen = change.positionChange()
+                if (hypot(curScreen.x - downScreen.x, curScreen.y - downScreen.y) > 7f) {
+                  moved = true
+                }
+
+                val liveS = latestState
+                val liveCenter = Offset(size.width / 2f + liveS.panOffset.x, size.height / 2f + liveS.panOffset.y)
+                val curStage = Vec2((curScreen.x - liveCenter.x) / liveS.zoom, (curScreen.y - liveCenter.y) / liveS.zoom)
+
+                if (moved) {
+                  change.consume()
+                  when (dragTarget) {
+                    DragTarget.HANDLE_IN -> {
+                      ensureTransaction()
+                      onMoveBezierHandle(targetLayerId, targetPointId, true, curStage)
+                    }
+                    DragTarget.HANDLE_OUT -> {
+                      ensureTransaction()
+                      onMoveBezierHandle(targetLayerId, targetPointId, false, curStage)
+                    }
+                    DragTarget.VECTOR_POINT -> {
+                      // In Pen mode, if user taps near first point to close, only drag if moved noticeably or long-pressed
+                      ensureTransaction()
+                      onMovePointTo(targetLayerId, targetPointId, curStage)
+                    }
+                    DragTarget.BONE_HEAD -> {
+                      ensureTransaction()
+                      onPoseBoneToTarget(targetBoneId, curStage, true)
+                    }
+                    DragTarget.BONE_TAIL -> {
+                      ensureTransaction()
+                      onPoseBoneToTarget(targetBoneId, curStage, false)
+                    }
+                    DragTarget.NEW_BONE -> {
+                      boneDraft = downStage to curStage
+                    }
+                    DragTarget.NEW_SHAPE -> {
+                      if (liveS.activeTool == ActiveTool.FREEHAND) {
+                        freehandList.add(curStage)
+                        onUpdateShapePreview(ShapePreview(liveS.activeTool, shapeStart, curStage, freehandList.toList()))
+                      } else {
+                        onUpdateShapePreview(ShapePreview(liveS.activeTool, shapeStart, curStage))
+                      }
+                    }
+                    DragTarget.MOVE_LAYER -> {
+                      val lid = liveS.selectedLayerId
+                      if (lid != null) {
+                        ensureTransaction()
+                        onMoveLayerBy(lid, Vec2(deltaScreen.x / liveS.zoom, deltaScreen.y / liveS.zoom))
+                      }
+                    }
+                    DragTarget.PAN_CANVAS -> {
+                      onPanBy(Vec2(deltaScreen.x, deltaScreen.y))
+                    }
+                    DragTarget.NONE -> Unit
+                  }
+                }
+              }
+
+              // Pointer UP handling
+              if (!moved) {
+                when {
+                  s.activeTool == ActiveTool.ERASER -> {
+                    onEraseAt(downStage)
+                  }
+                  dragTarget == DragTarget.VECTOR_POINT -> {
+                    val activeLayer = s.activeDrawingLayerId?.let { id -> s.project.layers.find { it.id == id } }
+                    val isClosingPenTap =
+                      s.activeTool == ActiveTool.PEN &&
+                        activeLayer != null &&
+                        activeLayer.id == targetLayerId &&
+                        activeLayer.points.size >= 3 &&
+                        activeLayer.points.firstOrNull()?.id == targetPointId
+                    if (isClosingPenTap) {
+                      onAddPenPoint(downStage)
+                    } else if (isDoubleTap) {
+                      onTogglePointSharpSmooth(targetLayerId, targetPointId)
+                      lastTapTimeMs = 0L
+                    } else {
+                      lastTapTimeMs = downTime
+                      lastTapScreenPos = downScreen
+                    }
+                  }
+                  s.activeTool == ActiveTool.PEN -> {
+                    if (isDoubleTap && s.selectedLayerId != null && onInsertPointOnSegment(s.selectedLayerId, downStage)) {
+                      lastTapTimeMs = 0L
+                    } else {
+                      onAddPenPoint(downStage)
+                      lastTapTimeMs = downTime
+                      lastTapScreenPos = downScreen
+                    }
+                  }
+                  s.activeTool == ActiveTool.SELECT -> {
+                    if (isDoubleTap && s.selectedLayerId != null && onInsertPointOnSegment(s.selectedLayerId, downStage)) {
+                      lastTapTimeMs = 0L
+                    } else {
+                      // Try selecting a layer if tapped near its outline or inside its bounds
+                      val hitLayer =
+                        s.project.layers.reversed().firstOrNull { layer ->
+                          if (!layer.isVisible) return@firstOrNull false
+                          val posedPts = VectorMath.evaluatePosedPoints(layer, currentResolvedBones)
+                          val segHit = VectorMath.findClosestSegment(posedPts, layer.isClosed, downStage)
+                          if (segHit != null && segHit.third * s.zoom <= hitRadiusScreenPx) true
+                          else isPointInBoundingBox(downStage, posedPts)
+                        }
+                      if (hitLayer != null) {
+                        onSelectLayer(hitLayer.id)
+                      }
+                      lastTapTimeMs = downTime
+                      lastTapScreenPos = downScreen
+                    }
+                  }
+                }
+              } else {
+                // Commit drag previews
+                if (dragTarget == DragTarget.NEW_BONE) {
+                  boneDraft?.let { (h, t) -> onAddBone(h, t) }
+                  boneDraft = null
+                } else if (dragTarget == DragTarget.NEW_SHAPE) {
+                  latestState.shapePreview?.let { onCommitShapePreview(it) }
+                  onUpdateShapePreview(null)
+                }
+              }
+            }
+          },
+    ) {
+      val center = Offset(size.width / 2f + state.panOffset.x, size.height / 2f + state.panOffset.y)
+      val zoom = state.zoom
+
+      fun stgToScr(p: Vec2): Offset = Offset(center.x + p.x * zoom, center.y + p.y * zoom)
+
+      // 1. Background Grid
+      if (state.showGrid) {
+        drawStageGrid(center = center, zoom = zoom)
+      }
+
+      // 2. Reference Photo (behind vectors & bones, clipped to stage)
+      val halfW = state.project.stageWidth * 0.5f * zoom
+      val halfH = state.project.stageHeight * 0.5f * zoom
+      val refImg = state.referencePhotoBitmap
+      if (refImg != null && state.project.referencePhotoVisible) {
+        val stageLeft = center.x - halfW
+        val stageTop = center.y - halfH
+        val fitScale = min((halfW * 2f) / refImg.width.toFloat(), (halfH * 2f) / refImg.height.toFloat())
+        val drawW = (refImg.width * fitScale * state.project.referencePhotoScale).roundToInt().coerceAtLeast(1)
+        val drawH = (refImg.height * fitScale * state.project.referencePhotoScale).roundToInt().coerceAtLeast(1)
+        clipRect(left = stageLeft, top = stageTop, right = center.x + halfW, bottom = center.y + halfH) {
+          drawImage(
+            image = refImg,
+            dstOffset = IntOffset((center.x - drawW * 0.5f).roundToInt(), (center.y - drawH * 0.5f).roundToInt()),
+            dstSize = IntSize(drawW, drawH),
+            alpha = state.project.referencePhotoOpacity,
+          )
+        }
+      }
+
+      // 3. Yellow Stage Border (matches Rigster screenshot!)
+      drawRect(
+        color = StudioYellow,
+        topLeft = Offset(center.x - halfW, center.y - halfH),
+        size = Size(halfW * 2f, halfH * 2f),
+        style = Stroke(width = 2.dp.toPx()),
+      )
+
+      // 3. Center Crosshair
+      val crossLen = 14.dp.toPx()
+      drawLine(
+        color = Color(0x66FFFFFF),
+        start = Offset(center.x - crossLen, center.y),
+        end = Offset(center.x + crossLen, center.y),
+        strokeWidth = 1.2.dp.toPx(),
+      )
+      drawLine(
+        color = Color(0x66FFFFFF),
+        start = Offset(center.x, center.y - crossLen),
+        end = Offset(center.x, center.y + crossLen),
+        strokeWidth = 1.2.dp.toPx(),
+      )
+
+      // 4. Render Vector Layers
+      state.project.layers.forEachIndexed { idx, layer ->
+        if (!layer.isVisible || layer.points.isEmpty()) return@forEachIndexed
+        val depthShift = if (state.is3dDepthPreview) Vec2(idx * 10f, -idx * 8f) else Vec2.Zero
+        val posedPts = VectorMath.evaluatePosedPoints(layer, posedBones).map { it.copy(pos = it.pos + depthShift) }
+
+        if (posedPts.size >= 2) {
+          val path = buildCubicVectorPath(posedPts, layer.isClosed) { stgToScr(it) }
+          layer.fillColorArgb?.let { fillArgb ->
+            if (layer.isClosed) {
+              drawPath(path = path, color = Color(fillArgb))
+            }
+          }
+          drawPath(
+            path = path,
+            color = Color(layer.strokeColorArgb),
+            style =
+              Stroke(
+                width = (layer.strokeWidth * zoom).coerceAtLeast(1.5f),
+                cap = StrokeCap.Round,
+                join = StrokeJoin.Round,
+              ),
+          )
+        }
+
+        // Mesh binding links (point -> bound bone head)
+        if (state.showMeshLinks) {
+          posedPts.forEach { pt ->
+            val rb = pt.boundBoneId?.let { posedBones[it] } ?: return@forEach
+            val boneMid = rb.worldHead.lerp(rb.worldTail, 0.5f)
+            drawLine(
+              color = StudioTeal.copy(alpha = 0.55f),
+              start = stgToScr(pt.pos),
+              end = stgToScr(boneMid),
+              strokeWidth = 1.dp.toPx(),
+              pathEffect = PathEffect.dashPathEffect(floatArrayOf(8f, 6f)),
+            )
+          }
+        }
+
+        // Draw Vector Point Handles (blue circles) & Bezier Control Handles for active/selected layer
+        val showLayerHandles = layer.id == state.selectedLayerId || layer.id == state.activeDrawingLayerId
+        if (showLayerHandles) {
+          drawLayerHandles(
+            points = posedPts,
+            selectedPointId = state.selectedPointId,
+            toScreen = ::stgToScr,
+          )
+        }
+      }
+
+      // 5. Render Shape Preview while dragging
+      state.shapePreview?.let { preview ->
+        drawShapePreview(preview, state, ::stgToScr)
+      }
+
+      // 6. Render Bones Overlay
+      if (state.showBones) {
+        val emphasizeBones = state.editorMode == EditorMode.ANIMATE || state.activeTool == ActiveTool.BONE
+        posedBones.values.forEach { rb ->
+          drawRigBone(
+            rb = rb,
+            isSelected = rb.bone.id == state.selectedBoneId,
+            emphasize = emphasizeBones,
+            toScreen = ::stgToScr,
+          )
+        }
+      }
+
+      // 7. Render Bone Creation Draft
+      boneDraft?.let { (head, tail) ->
+        val p1 = stgToScr(head)
+        val p2 = stgToScr(tail)
+        drawLine(color = StudioYellow, start = p1, end = p2, strokeWidth = 3.dp.toPx(), cap = StrokeCap.Round)
+        drawCircle(color = StudioYellow, radius = 6.dp.toPx(), center = p1)
+        drawCircle(color = StudioTeal, radius = 5.dp.toPx(), center = p2)
+      }
+    }
+
+    // Subtle floating mode/tool hint pill in top-left of canvas
+    val toolLabel =
+      when {
+        state.activeDrawingLayerId != null -> "Tap points • Tap 1st dot to close • ✓ finish"
+        state.activeTool == ActiveTool.PEN -> "Pen: Tap points • 2xTap line/point"
+        state.activeTool == ActiveTool.BONE -> "Bone: Drag on canvas to add bone"
+        state.editorMode == EditorMode.ANIMATE -> "Animate: Drag bones to pose • Tap dots to edit"
+        else -> "Draw: Drag blue dots & Bezier handles"
+      }
+    Text(
+      text = toolLabel,
+      color = StudioText.copy(alpha = 0.78f),
+      fontSize = 10.sp,
+      fontWeight = FontWeight.Medium,
+      modifier =
+        Modifier
+          .align(Alignment.TopStart)
+          .padding(8.dp)
+          .clip(RoundedCornerShape(6.dp))
+          .background(StudioPanel.copy(alpha = 0.72f))
+          .padding(horizontal = 8.dp, vertical = 3.dp),
+    )
+  }
+}
+
+private fun isPointInBoundingBox(p: Vec2, pts: List<VectorPoint>): Boolean {
+  if (pts.isEmpty()) return false
+  val minX = pts.minOf { it.pos.x }
+  val maxX = pts.maxOf { it.pos.x }
+  val minY = pts.minOf { it.pos.y }
+  val maxY = pts.maxOf { it.pos.y }
+  return p.x in minX..maxX && p.y in minY..maxY
+}
+
+private fun buildCubicVectorPath(
+  points: List<VectorPoint>,
+  isClosed: Boolean,
+  toScreen: (Vec2) -> Offset,
+): Path {
+  val path = Path()
+  val first = toScreen(points[0].pos)
+  path.moveTo(first.x, first.y)
+  val segCount = if (isClosed) points.size else points.size - 1
+  for (i in 0 until segCount) {
+    val a = points[i]
+    val b = points[(i + 1) % points.size]
+    val c1 = toScreen(a.pos + a.handleOut)
+    val c2 = toScreen(b.pos + b.handleIn)
+    val end = toScreen(b.pos)
+    path.cubicTo(c1.x, c1.y, c2.x, c2.y, end.x, end.y)
+  }
+  if (isClosed) path.close()
+  return path
+}
+
+private fun DrawScope.drawStageGrid(center: Offset, zoom: Float) {
+  val minorStep = 20f * zoom
+  val majorStep = 100f * zoom
+  if (minorStep >= 6f) {
+    val startX = center.x % minorStep
+    var x = startX
+    while (x < size.width) {
+      drawLine(Color(0xFF1C1C22), Offset(x, 0f), Offset(x, size.height), strokeWidth = 1f)
+      x += minorStep
+    }
+    val startY = center.y % minorStep
+    var y = startY
+    while (y < size.height) {
+      drawLine(Color(0xFF1C1C22), Offset(0f, y), Offset(size.width, y), strokeWidth = 1f)
+      y += minorStep
+    }
+  }
+  if (majorStep >= 12f) {
+    val startX = center.x % majorStep
+    var x = startX
+    while (x < size.width) {
+      drawLine(Color(0xFF26262F), Offset(x, 0f), Offset(x, size.height), strokeWidth = 1.2f)
+      x += majorStep
+    }
+    val startY = center.y % majorStep
+    var y = startY
+    while (y < size.height) {
+      drawLine(Color(0xFF26262F), Offset(0f, y), Offset(size.width, y), strokeWidth = 1.2f)
+      y += majorStep
+    }
+  }
+}
+
+private fun DrawScope.drawLayerHandles(
+  points: List<VectorPoint>,
+  selectedPointId: String?,
+  toScreen: (Vec2) -> Offset,
+) {
+  val nodeRadius = 6.5.dp.toPx()
+  val handleRadius = 4.2.dp.toPx()
+
+  points.forEach { pt ->
+    val scrPos = toScreen(pt.pos)
+    val isSelected = pt.id == selectedPointId
+
+    // Bezier handles (shown prominently on selected point, and subtly if handles exist)
+    if (isSelected || pt.handleIn.length() > 1f || pt.handleOut.length() > 1f) {
+      val showGuides = isSelected || selectedPointId == null
+      if (showGuides) {
+        if (pt.handleIn.length() > 1f || isSelected) {
+          val hIn = toScreen(pt.pos + pt.handleIn)
+          drawLine(
+            color = if (isSelected) StudioCyan else StudioBlue.copy(alpha = 0.45f),
+            start = scrPos,
+            end = hIn,
+            strokeWidth = 1.2.dp.toPx(),
+          )
+          drawCircle(
+            color = if (isSelected) StudioCyan else Color(0xFF93C5FD),
+            radius = handleRadius,
+            center = hIn,
+          )
+          drawCircle(
+            color = StudioBg,
+            radius = handleRadius * 0.45f,
+            center = hIn,
+          )
+        }
+        if (pt.handleOut.length() > 1f || isSelected) {
+          val hOut = toScreen(pt.pos + pt.handleOut)
+          drawLine(
+            color = if (isSelected) StudioCyan else StudioBlue.copy(alpha = 0.45f),
+            start = scrPos,
+            end = hOut,
+            strokeWidth = 1.2.dp.toPx(),
+          )
+          drawCircle(
+            color = if (isSelected) StudioCyan else Color(0xFF93C5FD),
+            radius = handleRadius,
+            center = hOut,
+          )
+          drawCircle(
+            color = StudioBg,
+            radius = handleRadius * 0.45f,
+            center = hOut,
+          )
+        }
+      }
+    }
+
+    // Blue Circle Node Handle (square ring indicator if SHARP mode)
+    if (isSelected) {
+      drawCircle(color = StudioYellow, radius = nodeRadius + 2.5.dp.toPx(), center = scrPos)
+    }
+    drawCircle(color = Color.White, radius = nodeRadius + 1.2.dp.toPx(), center = scrPos)
+    drawCircle(color = StudioBlue, radius = nodeRadius, center = scrPos)
+    if (pt.mode == PointMode.SHARP) {
+      drawCircle(color = Color.White, radius = 2.dp.toPx(), center = scrPos)
+    }
+  }
+}
+
+private fun DrawScope.drawShapePreview(
+  preview: ShapePreview,
+  state: RigUiState,
+  toScreen: (Vec2) -> Offset,
+) {
+  val strokeColor = Color(state.strokeColorArgb)
+  val p1 = toScreen(preview.start)
+  val p2 = toScreen(preview.current)
+  when (preview.tool) {
+    ActiveTool.LINE -> {
+      drawLine(color = strokeColor, start = p1, end = p2, strokeWidth = 2.5.dp.toPx(), cap = StrokeCap.Round)
+    }
+    ActiveTool.RECTANGLE -> {
+      val left = minOf(p1.x, p2.x)
+      val top = minOf(p1.y, p2.y)
+      val w = abs(p2.x - p1.x)
+      val h = abs(p2.y - p1.y)
+      drawRect(color = strokeColor, topLeft = Offset(left, top), size = Size(w, h), style = Stroke(2.dp.toPx()))
+    }
+    ActiveTool.ELLIPSE -> {
+      val left = minOf(p1.x, p2.x)
+      val top = minOf(p1.y, p2.y)
+      val w = abs(p2.x - p1.x)
+      val h = abs(p2.y - p1.y)
+      drawOval(color = strokeColor, topLeft = Offset(left, top), size = Size(w, h), style = Stroke(2.dp.toPx()))
+    }
+    ActiveTool.FREEHAND -> {
+      if (preview.freehandPoints.size >= 2) {
+        val path = Path()
+        val start = toScreen(preview.freehandPoints.first())
+        path.moveTo(start.x, start.y)
+        preview.freehandPoints.drop(1).forEach {
+          val scr = toScreen(it)
+          path.lineTo(scr.x, scr.y)
+        }
+        drawPath(path = path, color = strokeColor, style = Stroke(width = 2.5.dp.toPx(), cap = StrokeCap.Round))
+      }
+    }
+    else -> Unit
+  }
+}
+
+private fun DrawScope.drawRigBone(
+  rb: ResolvedBone,
+  isSelected: Boolean,
+  emphasize: Boolean,
+  toScreen: (Vec2) -> Offset,
+) {
+  val head = toScreen(rb.worldHead)
+  val tail = toScreen(rb.worldTail)
+  val dx = tail.x - head.x
+  val dy = tail.y - head.y
+  val len = hypot(dx, dy).coerceAtLeast(1f)
+  val nx = -dy / len
+  val ny = dx / len
+  val wide = (len * 0.14f).coerceIn(5.dp.toPx(), 12.dp.toPx())
+  val shoulder = Offset(head.x + dx * 0.2f, head.y + dy * 0.2f)
+
+  val bonePath =
+    Path().apply {
+      moveTo(head.x, head.y)
+      lineTo(shoulder.x + nx * wide, shoulder.y + ny * wide)
+      lineTo(tail.x, tail.y)
+      lineTo(shoulder.x - nx * wide, shoulder.y - ny * wide)
+      close()
+    }
+
+  val baseColor = if (isSelected) StudioYellow else Color(rb.bone.colorArgb)
+  val alpha = if (emphasize) 0.55f else 0.25f
+  drawPath(path = bonePath, color = baseColor.copy(alpha = alpha * 0.45f))
+  drawPath(
+    path = bonePath,
+    color = baseColor.copy(alpha = alpha + 0.3f),
+    style = Stroke(width = if (isSelected) 2.2.dp.toPx() else 1.4.dp.toPx(), join = StrokeJoin.Round),
+  )
+  drawCircle(color = baseColor.copy(alpha = 0.9f), radius = 5.dp.toPx(), center = head)
+  drawCircle(color = StudioBg, radius = 2.dp.toPx(), center = head)
+  drawCircle(color = baseColor.copy(alpha = 0.9f), radius = 3.5.dp.toPx(), center = tail)
+}

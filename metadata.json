@@ -1,0 +1,6 @@
+{
+  "name": "MOTO 1",
+  "description": "2D vector drawing, bone rigging, and keyframe animation studio.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

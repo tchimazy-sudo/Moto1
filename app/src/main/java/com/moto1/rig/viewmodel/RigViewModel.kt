@@ -1,0 +1,1295 @@
+package com.moto1.rig.viewmodel
+
+import android.app.Application
+import android.content.Intent
+import android.net.Uri
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.core.content.FileProvider
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.moto1.rig.engine.ProjectSerializer
+import com.moto1.rig.engine.ReferencePhotoLoader
+import com.moto1.rig.engine.VectorMath
+import com.moto1.rig.model.ActiveTool
+import com.moto1.rig.model.Bone
+import com.moto1.rig.model.BonePose
+import com.moto1.rig.model.EditorMode
+import com.moto1.rig.model.Keyframe
+import com.moto1.rig.model.PointMode
+import com.moto1.rig.model.ProjectSnapshot
+import com.moto1.rig.model.ResolvedBone
+import com.moto1.rig.model.RigProject
+import com.moto1.rig.model.Vec2
+import com.moto1.rig.model.VectorPoint
+import com.moto1.rig.model.VectorShapeLayer
+import kotlin.math.abs
+import kotlin.math.roundToInt
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+data class ShapePreview(
+  val tool: ActiveTool,
+  val start: Vec2,
+  val current: Vec2,
+  val freehandPoints: List<Vec2> = emptyList(),
+)
+
+data class RigUiState(
+  val project: RigProject,
+  val editorMode: EditorMode = EditorMode.ANIMATE,
+  val activeTool: ActiveTool = ActiveTool.SELECT,
+  val selectedLayerId: String? = null,
+  val selectedPointId: String? = null,
+  val selectedBoneId: String? = null,
+  val activeDrawingLayerId: String? = null,
+  val strokeColorArgb: Long = 0xFFD0D5DD,
+  val strokeWidth: Float = 3f,
+  val fillColorArgb: Long? = 0xFFFFFFFF,
+  val showGrid: Boolean = true,
+  val snapToGrid: Boolean = false,
+  val showBones: Boolean = true,
+  val showMeshLinks: Boolean = false,
+  val showBeatMarkers: Boolean = false,
+  val is3dDepthPreview: Boolean = false,
+  val smoothWaveEasing: Boolean = true,
+  val isToolsDrawerOpen: Boolean = false,
+  val isSwitchLayerOpen: Boolean = false,
+  val isProjectSheetOpen: Boolean = false,
+  val isRenameDialogOpen: Boolean = false,
+  val showBoneTrackOnly: Boolean = false,
+  val currentTimeMs: Int = 0,
+  val isPlaying: Boolean = false,
+  val isLooping: Boolean = true,
+  val playbackSpeed: Float = 1f,
+  val isRecording: Boolean = false,
+  val zoom: Float = 1f,
+  val panOffset: Vec2 = Vec2.Zero,
+  val canUndo: Boolean = false,
+  val canRedo: Boolean = false,
+  val liveBonePoses: Map<String, BonePose> = emptyMap(),
+  val shapePreview: ShapePreview? = null,
+  val statusMessage: String? = null,
+  val savedProjects: List<RigProject> = emptyList(),
+  val referencePhotoBitmap: ImageBitmap? = null,
+  val isReferencePhotoSheetOpen: Boolean = false,
+)
+
+class RigViewModel(application: Application) : AndroidViewModel(application) {
+
+  private val undoStack = ArrayDeque<ProjectSnapshot>()
+  private val redoStack = ArrayDeque<ProjectSnapshot>()
+  private var playbackJob: Job? = null
+
+  private val _uiState = MutableStateFlow(createInitialState())
+  val uiState: StateFlow<RigUiState> = _uiState.asStateFlow()
+
+  private fun createInitialState(): RigUiState {
+    val project = createStarterProject()
+    return RigUiState(
+      project = project,
+      editorMode = EditorMode.ANIMATE,
+      activeTool = ActiveTool.SELECT,
+      selectedLayerId = project.layers.firstOrNull()?.id,
+      selectedBoneId = project.bones.firstOrNull()?.id,
+      savedProjects = ProjectSerializer.listSavedProjects(getApplication()),
+    )
+  }
+
+  private fun createStarterProject(name: String = "New character"): RigProject {
+    val rootBone =
+      Bone(
+        id = "bone_root",
+        name = "Root",
+        parentId = null,
+        restHead = Vec2(0f, 65f),
+        length = 72f,
+        restLocalAngleDeg = -90f,
+        colorArgb = 0xFF00BFA5,
+      )
+    val headBone =
+      Bone(
+        id = "bone_top",
+        name = "Upper",
+        parentId = "bone_root",
+        restHead = Vec2.Zero,
+        length = 64f,
+        restLocalAngleDeg = 0f,
+        colorArgb = 0xFF38BDF8,
+      )
+    val starterBones = listOf(rootBone, headBone)
+    val resolvedRest = VectorMath.resolveBones(starterBones)
+    val ovalPoints = VectorMath.createSixPointOval(center = Vec2.Zero, rx = 135f, ry = 90f)
+    val starterLayer =
+      VectorMath.bindLayerToNearestBones(
+        VectorShapeLayer(
+          id = "layer_oval",
+          name = "Body Oval",
+          points = ovalPoints,
+          isClosed = true,
+          strokeColorArgb = 0xFFE2E8F0,
+          strokeWidth = 3f,
+          fillColorArgb = 0xFFFFFFFF,
+          isVisible = true,
+          isLocked = false,
+        ),
+        resolvedRest,
+      )
+
+    return RigProject(
+      id = VectorMath.newId(),
+      name = name,
+      stageWidth = 640f,
+      stageHeight = 480f,
+      durationMs = 1000,
+      layers = listOf(starterLayer),
+      bones = starterBones,
+      keyframes = listOf(Keyframe(timeMs = 0)),
+    )
+  }
+
+  // --- UNDO / REDO ---
+
+  fun pushUndoSnapshot() {
+    val s = _uiState.value
+    val snap =
+      ProjectSnapshot(
+        layers = s.project.layers,
+        bones = s.project.bones,
+        keyframes = s.project.keyframes,
+        selectedLayerId = s.selectedLayerId,
+        selectedBoneId = s.selectedBoneId,
+        selectedPointId = s.selectedPointId,
+      )
+    undoStack.addLast(snap)
+    if (undoStack.size > 50) undoStack.removeFirst()
+    redoStack.clear()
+    _uiState.update { it.copy(canUndo = undoStack.isNotEmpty(), canRedo = false) }
+  }
+
+  fun undo() {
+    if (undoStack.isEmpty()) return
+    val s = _uiState.value
+    redoStack.addLast(
+      ProjectSnapshot(
+        layers = s.project.layers,
+        bones = s.project.bones,
+        keyframes = s.project.keyframes,
+        selectedLayerId = s.selectedLayerId,
+        selectedBoneId = s.selectedBoneId,
+        selectedPointId = s.selectedPointId,
+      )
+    )
+    val prev = undoStack.removeLast()
+    _uiState.update {
+      it.copy(
+        project = it.project.copy(layers = prev.layers, bones = prev.bones, keyframes = prev.keyframes),
+        selectedLayerId = prev.selectedLayerId,
+        selectedBoneId = prev.selectedBoneId,
+        selectedPointId = prev.selectedPointId,
+        activeDrawingLayerId = null,
+        canUndo = undoStack.isNotEmpty(),
+        canRedo = redoStack.isNotEmpty(),
+        liveBonePoses = VectorMath.interpolateBonePoses(prev.bones, prev.keyframes, it.currentTimeMs),
+      )
+    }
+  }
+
+  fun redo() {
+    if (redoStack.isEmpty()) return
+    val s = _uiState.value
+    undoStack.addLast(
+      ProjectSnapshot(
+        layers = s.project.layers,
+        bones = s.project.bones,
+        keyframes = s.project.keyframes,
+        selectedLayerId = s.selectedLayerId,
+        selectedBoneId = s.selectedBoneId,
+        selectedPointId = s.selectedPointId,
+      )
+    )
+    val next = redoStack.removeLast()
+    _uiState.update {
+      it.copy(
+        project = it.project.copy(layers = next.layers, bones = next.bones, keyframes = next.keyframes),
+        selectedLayerId = next.selectedLayerId,
+        selectedBoneId = next.selectedBoneId,
+        selectedPointId = next.selectedPointId,
+        activeDrawingLayerId = null,
+        canUndo = undoStack.isNotEmpty(),
+        canRedo = redoStack.isNotEmpty(),
+        liveBonePoses = VectorMath.interpolateBonePoses(next.bones, next.keyframes, it.currentTimeMs),
+      )
+    }
+  }
+
+  // --- TOOLBAR & MODE ACTIONS ---
+
+  fun selectTool(tool: ActiveTool) {
+    _uiState.update { s ->
+      val nextMode =
+        when (tool) {
+          ActiveTool.PEN,
+          ActiveTool.LINE,
+          ActiveTool.RECTANGLE,
+          ActiveTool.ELLIPSE,
+          ActiveTool.FREEHAND -> EditorMode.DRAW
+          ActiveTool.BONE -> EditorMode.ANIMATE
+          else -> s.editorMode
+        }
+      s.copy(
+        activeTool = tool,
+        editorMode = nextMode,
+        activeDrawingLayerId = if (tool != ActiveTool.PEN) null else s.activeDrawingLayerId,
+      )
+    }
+  }
+
+  fun toggleRigAnimateMode() {
+    _uiState.update { s ->
+      val nextMode = if (s.editorMode == EditorMode.ANIMATE) EditorMode.DRAW else EditorMode.ANIMATE
+      val nextTool =
+        if (nextMode == EditorMode.ANIMATE && s.activeTool !in listOf(ActiveTool.SELECT, ActiveTool.BONE, ActiveTool.MOVE)) {
+          ActiveTool.SELECT
+        } else {
+          s.activeTool
+        }
+      s.copy(
+        editorMode = nextMode,
+        activeTool = nextTool,
+        statusMessage = if (nextMode == EditorMode.ANIMATE) "Animate / Rig Mode" else "Draw / Vector Mode",
+      )
+    }
+  }
+
+  fun setEditorMode(mode: EditorMode) {
+    _uiState.update { it.copy(editorMode = mode) }
+  }
+
+  fun toggleGrid() = _uiState.update { it.copy(showGrid = !it.showGrid) }
+
+  fun toggleSnapToGrid() =
+    _uiState.update {
+      val next = !it.snapToGrid
+      it.copy(snapToGrid = next, statusMessage = if (next) "Grid Snap ON" else "Grid Snap OFF")
+    }
+
+  fun toggleShowBones() = _uiState.update { it.copy(showBones = !it.showBones) }
+
+  fun toggleMeshLinks() = _uiState.update { it.copy(showMeshLinks = !it.showMeshLinks) }
+
+  fun toggleBeatMarkers() = _uiState.update { it.copy(showBeatMarkers = !it.showBeatMarkers) }
+
+  fun toggle3dDepthPreview() = _uiState.update { it.copy(is3dDepthPreview = !it.is3dDepthPreview) }
+
+  fun toggleWaveEasing() =
+    _uiState.update {
+      val next = !it.smoothWaveEasing
+      it.copy(smoothWaveEasing = next, statusMessage = if (next) "Smooth Bezier Easing" else "Linear Easing")
+    }
+
+  fun toggleToolsDrawer() = _uiState.update { it.copy(isToolsDrawerOpen = !it.isToolsDrawerOpen) }
+
+  fun toggleSwitchLayerSheet(open: Boolean? = null) =
+    _uiState.update { it.copy(isSwitchLayerOpen = open ?: !it.isSwitchLayerOpen) }
+
+  fun toggleProjectSheet(open: Boolean? = null) =
+    _uiState.update {
+      it.copy(
+        isProjectSheetOpen = open ?: !it.isProjectSheetOpen,
+        savedProjects = ProjectSerializer.listSavedProjects(getApplication()),
+      )
+    }
+
+  fun toggleRenameDialog(open: Boolean) = _uiState.update { it.copy(isRenameDialogOpen = open) }
+
+  fun renameProject(newName: String) {
+    val clean = newName.trim().ifBlank { "New character" }
+    _uiState.update { it.copy(project = it.project.copy(name = clean), isRenameDialogOpen = false) }
+  }
+
+  fun toggleBoneTrackFilter() = _uiState.update { it.copy(showBoneTrackOnly = !it.showBoneTrackOnly) }
+
+  fun clearStatusMessage() = _uiState.update { it.copy(statusMessage = null) }
+
+  fun confirmCurrentAction() {
+    val s = _uiState.value
+    if (s.activeDrawingLayerId != null) {
+      finalizeActivePenPath(close = false)
+    } else {
+      _uiState.update {
+        it.copy(
+          selectedPointId = null,
+          isToolsDrawerOpen = false,
+          isSwitchLayerOpen = false,
+          statusMessage = "Confirmed",
+        )
+      }
+    }
+  }
+
+  // --- STROKE / FILL STYLE ---
+
+  fun setStrokeColor(argb: Long) {
+    val s = _uiState.value
+    val selId = s.selectedLayerId
+    if (selId != null) {
+      pushUndoSnapshot()
+      val updated = s.project.layers.map { if (it.id == selId && !it.isLocked) it.copy(strokeColorArgb = argb) else it }
+      _uiState.update { it.copy(strokeColorArgb = argb, project = it.project.copy(layers = updated)) }
+    } else {
+      _uiState.update { it.copy(strokeColorArgb = argb) }
+    }
+  }
+
+  fun setStrokeWidth(width: Float) {
+    val clamped = width.coerceIn(1f, 20f)
+    val s = _uiState.value
+    val selId = s.selectedLayerId
+    if (selId != null) {
+      val updated = s.project.layers.map { if (it.id == selId && !it.isLocked) it.copy(strokeWidth = clamped) else it }
+      _uiState.update { it.copy(strokeWidth = clamped, project = it.project.copy(layers = updated)) }
+    } else {
+      _uiState.update { it.copy(strokeWidth = clamped) }
+    }
+  }
+
+  fun setFillColor(argb: Long?) {
+    val s = _uiState.value
+    val selId = s.selectedLayerId
+    if (selId != null) {
+      pushUndoSnapshot()
+      val updated = s.project.layers.map { if (it.id == selId && !it.isLocked) it.copy(fillColorArgb = argb) else it }
+      _uiState.update { it.copy(fillColorArgb = argb, project = it.project.copy(layers = updated)) }
+    } else {
+      _uiState.update { it.copy(fillColorArgb = argb) }
+    }
+  }
+
+  // --- ZOOM & PAN ---
+
+  fun zoomBy(factor: Float) {
+    _uiState.update { it.copy(zoom = (it.zoom * factor).coerceIn(0.35f, 4f)) }
+  }
+
+  fun panBy(delta: Vec2) {
+    _uiState.update { it.copy(panOffset = it.panOffset + delta) }
+  }
+
+  fun resetCamera() {
+    _uiState.update { it.copy(zoom = 1f, panOffset = Vec2.Zero, statusMessage = "View Centered") }
+  }
+
+  // --- SNAP HELPER ---
+
+  private fun maybeSnap(pos: Vec2): Vec2 {
+    if (!_uiState.value.snapToGrid) return pos
+    val step = 20f
+    return Vec2((pos.x / step).roundToInt() * step, (pos.y / step).roundToInt() * step)
+  }
+
+  // --- POSED BONES HELPER ---
+
+  fun getCurrentResolvedBones(): Map<String, ResolvedBone> {
+    val s = _uiState.value
+    val poses =
+      if (s.liveBonePoses.isNotEmpty()) s.liveBonePoses
+      else VectorMath.interpolateBonePoses(s.project.bones, s.project.keyframes, s.currentTimeMs)
+    return VectorMath.resolveBones(s.project.bones, poses)
+  }
+
+  // --- VECTOR PEN & POINT OPERATIONS ---
+
+  fun addPenPointAt(stagePos: Vec2) {
+    val s = _uiState.value
+    val pos = maybeSnap(stagePos)
+    val restBones = VectorMath.resolveBones(s.project.bones)
+    val activeId = s.activeDrawingLayerId
+    val existingLayer = activeId?.let { id -> s.project.layers.find { it.id == id } }
+
+    if (existingLayer != null && !existingLayer.isLocked) {
+      val firstPt = existingLayer.points.firstOrNull()
+      if (firstPt != null && existingLayer.points.size >= 3 && firstPt.pos.distanceTo(pos) < 24f / s.zoom) {
+        finalizeActivePenPath(close = true)
+        return
+      }
+      pushUndoSnapshot()
+      val newPtRaw = VectorPoint(id = VectorMath.newId(), pos = pos, mode = PointMode.SMOOTH)
+      val newPt = VectorMath.bindPointToNearestBone(newPtRaw, restBones)
+      val updatedPts = recomputeOpenEndHandles(existingLayer.points + newPt)
+      val updatedLayers =
+        s.project.layers.map { if (it.id == existingLayer.id) it.copy(points = updatedPts) else it }
+      _uiState.update {
+        it.copy(
+          project = it.project.copy(layers = updatedLayers),
+          selectedLayerId = existingLayer.id,
+          selectedPointId = newPt.id,
+        )
+      }
+    } else {
+      pushUndoSnapshot()
+      val newLayerId = VectorMath.newId()
+      val firstPtRaw = VectorPoint(id = VectorMath.newId(), pos = pos, mode = PointMode.SHARP)
+      val firstPt = VectorMath.bindPointToNearestBone(firstPtRaw, restBones)
+      val layer =
+        VectorShapeLayer(
+          id = newLayerId,
+          name = "Vector ${s.project.layers.size + 1}",
+          points = listOf(firstPt),
+          isClosed = false,
+          strokeColorArgb = s.strokeColorArgb,
+          strokeWidth = s.strokeWidth,
+          fillColorArgb = s.fillColorArgb,
+        )
+      _uiState.update {
+        it.copy(
+          project = it.project.copy(layers = it.project.layers + layer),
+          activeDrawingLayerId = newLayerId,
+          selectedLayerId = newLayerId,
+          selectedPointId = firstPt.id,
+        )
+      }
+    }
+  }
+
+  private fun recomputeOpenEndHandles(points: List<VectorPoint>): List<VectorPoint> {
+    if (points.size < 2) return points
+    return points.mapIndexed { idx, pt ->
+      if (pt.mode == PointMode.SMOOTH) {
+        val prev = points.getOrNull(idx - 1)?.pos
+        val next = points.getOrNull(idx + 1)?.pos
+        val (hIn, hOut) = VectorMath.computeSmoothHandles(prev, pt.pos, next)
+        pt.copy(handleIn = hIn, handleOut = hOut)
+      } else pt
+    }
+  }
+
+  fun finalizeActivePenPath(close: Boolean) {
+    val s = _uiState.value
+    val activeId = s.activeDrawingLayerId ?: return
+    val layer = s.project.layers.find { it.id == activeId } ?: return
+    pushUndoSnapshot()
+    val restBones = VectorMath.resolveBones(s.project.bones)
+    val bound =
+      VectorMath.bindLayerToNearestBones(
+        layer.copy(isClosed = close && layer.points.size >= 3),
+        restBones,
+      )
+    val updatedLayers = s.project.layers.map { if (it.id == activeId) bound else it }
+    _uiState.update {
+      it.copy(
+        project = it.project.copy(layers = updatedLayers),
+        activeDrawingLayerId = null,
+        statusMessage = if (close) "Shape closed" else "Path completed",
+      )
+    }
+  }
+
+  fun selectPoint(layerId: String, pointId: String?) {
+    _uiState.update { it.copy(selectedLayerId = layerId, selectedPointId = pointId) }
+  }
+
+  fun movePointTo(layerId: String, pointId: String, newPosStage: Vec2) {
+    val s = _uiState.value
+    val snapped = maybeSnap(newPosStage)
+    val restBones = VectorMath.resolveBones(s.project.bones)
+    val posedBones = getCurrentResolvedBones()
+
+    val updatedLayers =
+      s.project.layers.map { layer ->
+        if (layer.id != layerId || layer.isLocked) layer
+        else {
+          val updatedPts =
+            layer.points.map { pt ->
+              if (pt.id != pointId) pt
+              else {
+                // Convert dragged posed position back into rest space if bound to a posed bone
+                val boundId = pt.boundBoneId
+                val posedBone = boundId?.let { posedBones[it] }
+                val restBone = boundId?.let { restBones[it] }
+                val newRestPos =
+                  if (posedBone != null && restBone != null) {
+                    val localInPosed = (snapped - posedBone.worldHead).rotateDeg(-posedBone.worldAngleDeg)
+                    restBone.worldHead + localInPosed.rotateDeg(restBone.worldAngleDeg)
+                  } else snapped
+                val moved = pt.copy(pos = newRestPos)
+                if (restBone != null) VectorMath.computePointLocalBinding(moved, restBone) else moved
+              }
+            }
+          layer.copy(points = updatedPts)
+        }
+      }
+    _uiState.update { it.copy(project = it.project.copy(layers = updatedLayers)) }
+  }
+
+  fun moveBezierHandle(layerId: String, pointId: String, isHandleIn: Boolean, newHandleWorldPos: Vec2) {
+    val s = _uiState.value
+    val restBones = VectorMath.resolveBones(s.project.bones)
+    val posedBones = getCurrentResolvedBones()
+
+    val updatedLayers =
+      s.project.layers.map { layer ->
+        if (layer.id != layerId || layer.isLocked) layer
+        else {
+          val pts =
+            layer.points.map { pt ->
+              if (pt.id != pointId) pt
+              else {
+                val boundId = pt.boundBoneId
+                val posedBone = boundId?.let { posedBones[it] }
+                val restBone = boundId?.let { restBones[it] }
+                val posedPointPos =
+                  if (posedBone != null && pt.localPosInBone != null) {
+                    posedBone.worldHead + pt.localPosInBone.rotateDeg(posedBone.worldAngleDeg)
+                  } else pt.pos
+                val posedDelta = newHandleWorldPos - posedPointPos
+                val restDelta =
+                  if (posedBone != null && restBone != null) {
+                    posedDelta.rotateDeg(-posedBone.worldAngleDeg + restBone.worldAngleDeg)
+                  } else posedDelta
+
+                val updatedPt =
+                  if (pt.mode == PointMode.SMOOTH) {
+                    if (isHandleIn) {
+                      pt.copy(handleIn = restDelta, handleOut = restDelta * -1f)
+                    } else {
+                      pt.copy(handleOut = restDelta, handleIn = restDelta * -1f)
+                    }
+                  } else {
+                    if (isHandleIn) pt.copy(handleIn = restDelta) else pt.copy(handleOut = restDelta)
+                  }
+                if (restBone != null) VectorMath.computePointLocalBinding(updatedPt, restBone) else updatedPt
+              }
+            }
+          layer.copy(points = pts)
+        }
+      }
+    _uiState.update { it.copy(project = it.project.copy(layers = updatedLayers)) }
+  }
+
+  fun togglePointSharpSmooth(layerId: String, pointId: String) {
+    val s = _uiState.value
+    val layer = s.project.layers.find { it.id == layerId } ?: return
+    if (layer.isLocked) return
+    pushUndoSnapshot()
+    val restBones = VectorMath.resolveBones(s.project.bones)
+    val idx = layer.points.indexOfFirst { it.id == pointId }
+    if (idx < 0) return
+
+    val pt = layer.points[idx]
+    val nextMode = if (pt.mode == PointMode.SMOOTH) PointMode.SHARP else PointMode.SMOOTH
+    val updatedPt =
+      if (nextMode == PointMode.SHARP) {
+        pt.copy(mode = PointMode.SHARP, handleIn = Vec2.Zero, handleOut = Vec2.Zero)
+      } else {
+        val prev =
+          if (idx > 0) layer.points[idx - 1].pos
+          else if (layer.isClosed && layer.points.size > 1) layer.points.last().pos
+          else null
+        val next =
+          if (idx < layer.points.lastIndex) layer.points[idx + 1].pos
+          else if (layer.isClosed && layer.points.size > 1) layer.points.first().pos
+          else null
+        val (hIn, hOut) = VectorMath.computeSmoothHandles(prev, pt.pos, next)
+        pt.copy(mode = PointMode.SMOOTH, handleIn = hIn, handleOut = hOut)
+      }
+    val rebound = updatedPt.boundBoneId?.let { bId -> restBones[bId]?.let { VectorMath.computePointLocalBinding(updatedPt, it) } } ?: updatedPt
+    val newPoints = layer.points.toMutableList().apply { set(idx, rebound) }
+    val newLayers = s.project.layers.map { if (it.id == layerId) it.copy(points = newPoints) else it }
+    _uiState.update {
+      it.copy(
+        project = it.project.copy(layers = newLayers),
+        selectedLayerId = layerId,
+        selectedPointId = pointId,
+        statusMessage = if (nextMode == PointMode.SMOOTH) "Point: Smooth Bezier" else "Point: Sharp Corner",
+      )
+    }
+  }
+
+  fun insertPointOnLineAt(layerId: String, stagePos: Vec2): Boolean {
+    val s = _uiState.value
+    val layer = s.project.layers.find { it.id == layerId } ?: return false
+    if (layer.isLocked || layer.points.size < 2) return false
+    val posedBones = getCurrentResolvedBones()
+    val posedPts = VectorMath.evaluatePosedPoints(layer, posedBones)
+    val hit = VectorMath.findClosestSegment(posedPts, layer.isClosed, stagePos) ?: return false
+    if (hit.third > 26f / s.zoom) return false
+
+    pushUndoSnapshot()
+    val (newRestPts, newPointId) = VectorMath.splitSegmentAt(layer.points, layer.isClosed, hit.first, hit.second)
+    val restBones = VectorMath.resolveBones(s.project.bones)
+    val reboundPts =
+      newRestPts.map { pt ->
+        if (pt.id == newPointId) VectorMath.bindPointToNearestBone(pt, restBones) else pt
+      }
+    val updatedLayers = s.project.layers.map { if (it.id == layerId) it.copy(points = reboundPts) else it }
+    _uiState.update {
+      it.copy(
+        project = it.project.copy(layers = updatedLayers),
+        selectedLayerId = layerId,
+        selectedPointId = newPointId,
+        statusMessage = "Point added on segment",
+      )
+    }
+    return true
+  }
+
+  // --- SHAPE CREATION (LINE / RECTANGLE / ELLIPSE / FREEHAND) ---
+
+  fun updateShapePreview(preview: ShapePreview?) {
+    _uiState.update { it.copy(shapePreview = preview) }
+  }
+
+  fun commitShapePreview(preview: ShapePreview) {
+    val s = _uiState.value
+    val pts =
+      when (preview.tool) {
+        ActiveTool.LINE -> {
+          if (preview.start.distanceTo(preview.current) < 8f) return
+          VectorMath.createLinePoints(maybeSnap(preview.start), maybeSnap(preview.current))
+        }
+        ActiveTool.RECTANGLE -> {
+          if (preview.start.distanceTo(preview.current) < 8f) return
+          VectorMath.createRectanglePoints(maybeSnap(preview.start), maybeSnap(preview.current))
+        }
+        ActiveTool.ELLIPSE -> {
+          if (preview.start.distanceTo(preview.current) < 8f) return
+          VectorMath.createEllipsePoints(maybeSnap(preview.start), maybeSnap(preview.current))
+        }
+        ActiveTool.FREEHAND -> {
+          if (preview.freehandPoints.size < 2) return
+          VectorMath.simplifyFreehandToVector(preview.freehandPoints, epsilon = 10f / s.zoom)
+        }
+        else -> return
+      }
+
+    pushUndoSnapshot()
+    val restBones = VectorMath.resolveBones(s.project.bones)
+    val label =
+      when (preview.tool) {
+        ActiveTool.LINE -> "Line"
+        ActiveTool.RECTANGLE -> "Rectangle"
+        ActiveTool.ELLIPSE -> "Ellipse"
+        ActiveTool.FREEHAND -> "Freehand"
+        else -> "Shape"
+      }
+    val isClosed = preview.tool == ActiveTool.RECTANGLE || preview.tool == ActiveTool.ELLIPSE
+    val newLayer =
+      VectorMath.bindLayerToNearestBones(
+        VectorShapeLayer(
+          id = VectorMath.newId(),
+          name = "$label ${s.project.layers.size + 1}",
+          points = pts,
+          isClosed = isClosed,
+          strokeColorArgb = s.strokeColorArgb,
+          strokeWidth = s.strokeWidth,
+          fillColorArgb = if (preview.tool == ActiveTool.LINE || preview.tool == ActiveTool.FREEHAND) null else s.fillColorArgb,
+        ),
+        restBones,
+      )
+    _uiState.update {
+      it.copy(
+        project = it.project.copy(layers = it.project.layers + newLayer),
+        selectedLayerId = newLayer.id,
+        selectedPointId = newLayer.points.firstOrNull()?.id,
+        shapePreview = null,
+      )
+    }
+  }
+
+  fun moveLayerBy(layerId: String, deltaStage: Vec2) {
+    val s = _uiState.value
+    val restBones = VectorMath.resolveBones(s.project.bones)
+    val updatedLayers =
+      s.project.layers.map { layer ->
+        if (layer.id != layerId || layer.isLocked) layer
+        else {
+          val movedPts =
+            layer.points.map { pt ->
+              val moved = pt.copy(pos = pt.pos + deltaStage)
+              val rb = pt.boundBoneId?.let { restBones[it] }
+              if (rb != null) VectorMath.computePointLocalBinding(moved, rb) else moved
+            }
+          layer.copy(points = movedPts)
+        }
+      }
+    _uiState.update { it.copy(project = it.project.copy(layers = updatedLayers)) }
+  }
+
+  // --- ERASER ---
+
+  fun eraseAt(stagePos: Vec2) {
+    val s = _uiState.value
+    val posedBones = getCurrentResolvedBones()
+    val hitRadius = 22f / s.zoom
+
+    // Check points first on visible unlocked layers
+    for (layer in s.project.layers.reversed()) {
+      if (!layer.isVisible || layer.isLocked) continue
+      val posedPts = VectorMath.evaluatePosedPoints(layer, posedBones)
+      val hitIdx = posedPts.indexOfFirst { it.pos.distanceTo(stagePos) <= hitRadius }
+      if (hitIdx >= 0) {
+        pushUndoSnapshot()
+        val remaining = layer.points.toMutableList().apply { removeAt(hitIdx) }
+        val updatedLayers =
+          if (remaining.size < 2) s.project.layers.filterNot { it.id == layer.id }
+          else s.project.layers.map { if (it.id == layer.id) it.copy(points = remaining) else it }
+        _uiState.update {
+          it.copy(
+            project = it.project.copy(layers = updatedLayers),
+            selectedPointId = null,
+            selectedLayerId = updatedLayers.lastOrNull()?.id,
+          )
+        }
+        return
+      }
+    }
+
+    // Check bones if in bone/animate mode
+    val hitBone =
+      posedBones.values.firstOrNull { rb ->
+        VectorMath.perpendicularDistance(stagePos, rb.worldHead, rb.worldTail) <= hitRadius
+      }
+    if (hitBone != null) {
+      deleteBone(hitBone.bone.id)
+    }
+  }
+
+  // --- BONES & BINDING ---
+
+  fun addBone(headStage: Vec2, tailStage: Vec2) {
+    val len = headStage.distanceTo(tailStage)
+    if (len < 16f) return
+    val s = _uiState.value
+    pushUndoSnapshot()
+
+    val resolved = VectorMath.resolveBones(s.project.bones)
+    // Auto-parent if starting near an existing bone's tail
+    val parentBone =
+      resolved.values.minByOrNull { it.worldTail.distanceTo(headStage) }?.takeIf {
+        it.worldTail.distanceTo(headStage) < 30f / s.zoom
+      }
+    val worldAngle = (tailStage - headStage).angleDeg()
+    val restHead =
+      if (parentBone != null) Vec2.Zero else headStage
+    val localAngle =
+      if (parentBone != null) worldAngle - parentBone.worldAngleDeg else worldAngle
+
+    val boneColors = listOf(0xFF00BFA5, 0xFF38BDF8, 0xFFFACC15, 0xFFA78BFA)
+    val newBone =
+      Bone(
+        id = VectorMath.newId(),
+        name = "Bone ${s.project.bones.size + 1}",
+        parentId = parentBone?.bone?.id,
+        restHead = restHead,
+        length = len,
+        restLocalAngleDeg = localAngle,
+        colorArgb = boneColors[s.project.bones.size % boneColors.size],
+      )
+    val newBones = s.project.bones + newBone
+    val newRest = VectorMath.resolveBones(newBones)
+    // Auto-bind unbound or all layers? Keep existing bindings and bind any unbound points
+    val updatedLayers =
+      s.project.layers.map { layer ->
+        val pts =
+          layer.points.map { pt ->
+            if (pt.boundBoneId == null) VectorMath.bindPointToNearestBone(pt, newRest) else pt
+          }
+        layer.copy(points = pts)
+      }
+
+    _uiState.update {
+      it.copy(
+        project = it.project.copy(bones = newBones, layers = updatedLayers),
+        selectedBoneId = newBone.id,
+        showBones = true,
+        statusMessage = "Added ${newBone.name}",
+      )
+    }
+  }
+
+  fun selectBone(boneId: String?) {
+    _uiState.update { it.copy(selectedBoneId = boneId) }
+  }
+
+  fun poseBoneToTarget(boneId: String, dragWorldPos: Vec2, translateRoot: Boolean = false) {
+    val s = _uiState.value
+    val bone = s.project.bones.find { it.id == boneId } ?: return
+    val currentPoses =
+      if (s.liveBonePoses.isNotEmpty()) s.liveBonePoses.toMutableMap()
+      else VectorMath.interpolateBonePoses(s.project.bones, s.project.keyframes, s.currentTimeMs).toMutableMap()
+
+    val resolved = VectorMath.resolveBones(s.project.bones, currentPoses)
+    val rb = resolved[boneId] ?: return
+
+    val updatedPose =
+      if (translateRoot && bone.parentId == null) {
+        val prevPose = currentPoses[boneId] ?: BonePose(boneId)
+        val delta = dragWorldPos - rb.worldHead
+        prevPose.copy(offset = prevPose.offset + delta)
+      } else {
+        val parentAngle = bone.parentId?.let { resolved[it]?.worldAngleDeg } ?: 0f
+        val targetWorldAngle = (dragWorldPos - rb.worldHead).angleDeg()
+        val deltaAngle = targetWorldAngle - parentAngle - bone.restLocalAngleDeg
+        val prevPose = currentPoses[boneId] ?: BonePose(boneId)
+        prevPose.copy(angleDeltaDeg = deltaAngle)
+      }
+
+    currentPoses[boneId] = updatedPose
+    applyPoseMap(currentPoses)
+  }
+
+  fun nudgeBone(boneId: String, angleStepDeg: Float, offsetDelta: Vec2 = Vec2.Zero) {
+    val s = _uiState.value
+    val currentPoses =
+      if (s.liveBonePoses.isNotEmpty()) s.liveBonePoses.toMutableMap()
+      else VectorMath.interpolateBonePoses(s.project.bones, s.project.keyframes, s.currentTimeMs).toMutableMap()
+    val prev = currentPoses[boneId] ?: BonePose(boneId)
+    currentPoses[boneId] =
+      prev.copy(
+        offset = prev.offset + offsetDelta,
+        angleDeltaDeg = prev.angleDeltaDeg + angleStepDeg,
+      )
+    applyPoseMap(currentPoses)
+  }
+
+  private fun applyPoseMap(poses: Map<String, BonePose>) {
+    val s = _uiState.value
+    if (s.isRecording || s.project.keyframes.any { it.timeMs == s.currentTimeMs }) {
+      val updatedKfs = upsertKeyframe(s.project.keyframes, s.currentTimeMs, poses)
+      _uiState.update {
+        it.copy(
+          project = it.project.copy(keyframes = updatedKfs),
+          liveBonePoses = poses,
+        )
+      }
+    } else {
+      _uiState.update { it.copy(liveBonePoses = poses) }
+    }
+  }
+
+  fun bindSelectedToNearestBones() {
+    val s = _uiState.value
+    if (s.project.bones.isEmpty()) {
+      _uiState.update { it.copy(statusMessage = "Add a bone first to bind vectors") }
+      return
+    }
+    pushUndoSnapshot()
+    val restBones = VectorMath.resolveBones(s.project.bones)
+    val targetId = s.selectedLayerId
+    val updatedLayers =
+      s.project.layers.map { layer ->
+        if (targetId == null || layer.id == targetId) {
+          VectorMath.bindLayerToNearestBones(layer, restBones)
+        } else layer
+      }
+    _uiState.update {
+      it.copy(
+        project = it.project.copy(layers = updatedLayers),
+        showMeshLinks = true,
+        statusMessage = "Bound vector points to nearest bones",
+      )
+    }
+  }
+
+  private fun deleteBone(boneId: String) {
+    val s = _uiState.value
+    pushUndoSnapshot()
+    val remainingBones =
+      s.project.bones
+        .filterNot { it.id == boneId }
+        .map { if (it.parentId == boneId) it.copy(parentId = null) else it }
+    val updatedLayers =
+      s.project.layers.map { layer ->
+        layer.copy(
+          points =
+            layer.points.map { pt ->
+              if (pt.boundBoneId == boneId) {
+                pt.copy(boundBoneId = null, localPosInBone = null, localHandleInBone = null, localHandleOutBone = null)
+              } else pt
+            }
+        )
+      }
+    _uiState.update {
+      it.copy(
+        project = it.project.copy(bones = remainingBones, layers = updatedLayers),
+        selectedBoneId = remainingBones.firstOrNull()?.id,
+      )
+    }
+  }
+
+  // --- VECTOR LAYERS (SWITCH LAYER LIST) ---
+
+  fun selectLayer(layerId: String) {
+    val layer = _uiState.value.project.layers.find { it.id == layerId } ?: return
+    _uiState.update {
+      it.copy(
+        selectedLayerId = layerId,
+        selectedPointId = null,
+        strokeColorArgb = layer.strokeColorArgb,
+        strokeWidth = layer.strokeWidth,
+        fillColorArgb = layer.fillColorArgb,
+      )
+    }
+  }
+
+  fun toggleLayerVisibility(layerId: String) {
+    pushUndoSnapshot()
+    _uiState.update { s ->
+      val updated = s.project.layers.map { if (it.id == layerId) it.copy(isVisible = !it.isVisible) else it }
+      s.copy(project = s.project.copy(layers = updated))
+    }
+  }
+
+  fun toggleLayerLock(layerId: String) {
+    pushUndoSnapshot()
+    _uiState.update { s ->
+      val updated = s.project.layers.map { if (it.id == layerId) it.copy(isLocked = !it.isLocked) else it }
+      s.copy(project = s.project.copy(layers = updated))
+    }
+  }
+
+  fun deleteLayer(layerId: String) {
+    pushUndoSnapshot()
+    _uiState.update { s ->
+      val updated = s.project.layers.filterNot { it.id == layerId }
+      val nextSel = if (s.selectedLayerId == layerId) updated.lastOrNull()?.id else s.selectedLayerId
+      s.copy(
+        project = s.project.copy(layers = updated),
+        selectedLayerId = nextSel,
+        selectedPointId = null,
+      )
+    }
+  }
+
+  fun addEmptyVectorLayer() {
+    val s = _uiState.value
+    pushUndoSnapshot()
+    val oval = VectorMath.createSixPointOval(center = Vec2(0f, 0f), rx = 75f, ry = 55f)
+    val restBones = VectorMath.resolveBones(s.project.bones)
+    val newLayer =
+      VectorMath.bindLayerToNearestBones(
+        VectorShapeLayer(
+          id = VectorMath.newId(),
+          name = "Layer ${s.project.layers.size + 1}",
+          points = oval,
+          isClosed = true,
+          strokeColorArgb = s.strokeColorArgb,
+          strokeWidth = s.strokeWidth,
+          fillColorArgb = s.fillColorArgb,
+        ),
+        restBones,
+      )
+    _uiState.update {
+      it.copy(
+        project = it.project.copy(layers = it.project.layers + newLayer),
+        selectedLayerId = newLayer.id,
+        selectedPointId = null,
+      )
+    }
+  }
+
+  // --- D-PAD NUDGE ---
+
+  fun nudgeSelection(dx: Float, dy: Float) {
+    val s = _uiState.value
+    val step = 6f
+    if (s.editorMode == EditorMode.ANIMATE && s.selectedBoneId != null) {
+      pushUndoSnapshot()
+      val angleDelta = if (abs(dx) > 0f) dx * 4f else -dy * 4f
+      nudgeBone(s.selectedBoneId, angleDelta)
+      return
+    }
+    if (s.selectedLayerId != null && s.selectedPointId != null) {
+      val layer = s.project.layers.find { it.id == s.selectedLayerId } ?: return
+      val posed = VectorMath.evaluatePosedPoints(layer, getCurrentResolvedBones())
+      val pt = posed.find { it.id == s.selectedPointId } ?: return
+      pushUndoSnapshot()
+      movePointTo(layer.id, pt.id, pt.pos + Vec2(dx * step, dy * step))
+      return
+    }
+    if (s.selectedLayerId != null) {
+      pushUndoSnapshot()
+      moveLayerBy(s.selectedLayerId, Vec2(dx * step, dy * step))
+      return
+    }
+    panBy(Vec2(-dx * 16f, -dy * 16f))
+  }
+
+  // --- TIMELINE & KEYFRAMES ---
+
+  fun seekTo(timeMs: Int) {
+    val s = _uiState.value
+    val clamped = timeMs.coerceIn(0, s.project.durationMs)
+    val poses = VectorMath.interpolateBonePoses(s.project.bones, s.project.keyframes, clamped)
+    _uiState.update { it.copy(currentTimeMs = clamped, liveBonePoses = poses) }
+  }
+
+  fun addKeyframeAtCurrentTime() {
+    val s = _uiState.value
+    pushUndoSnapshot()
+    val poses =
+      if (s.liveBonePoses.isNotEmpty()) s.liveBonePoses
+      else VectorMath.interpolateBonePoses(s.project.bones, s.project.keyframes, s.currentTimeMs)
+    val updatedKfs = upsertKeyframe(s.project.keyframes, s.currentTimeMs, poses)
+    _uiState.update {
+      it.copy(
+        project = it.project.copy(keyframes = updatedKfs),
+        statusMessage = "Keyframe at ${s.currentTimeMs}ms",
+      )
+    }
+  }
+
+  fun deleteKeyframeAtCurrentTime() {
+    val s = _uiState.value
+    if (s.currentTimeMs == 0) {
+      _uiState.update { it.copy(statusMessage = "Cannot delete 0ms base keyframe") }
+      return
+    }
+    val existing = s.project.keyframes.any { abs(it.timeMs - s.currentTimeMs) <= 20 }
+    if (!existing) return
+    pushUndoSnapshot()
+    val remaining = s.project.keyframes.filterNot { abs(it.timeMs - s.currentTimeMs) <= 20 }
+    val poses = VectorMath.interpolateBonePoses(s.project.bones, remaining, s.currentTimeMs)
+    _uiState.update {
+      it.copy(
+        project = it.project.copy(keyframes = remaining.ifEmpty { listOf(Keyframe(0)) }),
+        liveBonePoses = poses,
+      )
+    }
+  }
+
+  private fun upsertKeyframe(
+    kfs: List<Keyframe>,
+    timeMs: Int,
+    poses: Map<String, BonePose>,
+  ): List<Keyframe> {
+    val mutable = kfs.toMutableList()
+    val idx = mutable.indexOfFirst { it.timeMs == timeMs }
+    val kf = Keyframe(timeMs = timeMs, bonePoses = poses)
+    if (idx >= 0) mutable[idx] = kf else mutable.add(kf)
+    return mutable.sortedBy { it.timeMs }
+  }
+
+  fun jumpPrevKeyframe() {
+    val s = _uiState.value
+    val prev = s.project.keyframes.sortedBy { it.timeMs }.lastOrNull { it.timeMs < s.currentTimeMs }
+    seekTo(prev?.timeMs ?: 0)
+  }
+
+  fun jumpNextKeyframe() {
+    val s = _uiState.value
+    val next = s.project.keyframes.sortedBy { it.timeMs }.firstOrNull { it.timeMs > s.currentTimeMs }
+    seekTo(next?.timeMs ?: s.project.durationMs)
+  }
+
+  fun togglePlayback() {
+    if (_uiState.value.isPlaying) pausePlayback() else startPlayback()
+  }
+
+  private fun startPlayback() {
+    playbackJob?.cancel()
+    _uiState.update { it.copy(isPlaying = true) }
+    playbackJob =
+      viewModelScope.launch {
+        var lastTick = System.currentTimeMillis()
+        while (_uiState.value.isPlaying) {
+          delay(16L)
+          val now = System.currentTimeMillis()
+          val dt = ((now - lastTick) * _uiState.value.playbackSpeed).toInt().coerceAtLeast(1)
+          lastTick = now
+          val s = _uiState.value
+          var nextMs = s.currentTimeMs + dt
+          if (nextMs >= s.project.durationMs) {
+            if (s.isLooping) {
+              nextMs = 0
+            } else {
+              seekTo(s.project.durationMs)
+              pausePlayback()
+              break
+            }
+          }
+          seekTo(nextMs)
+        }
+      }
+  }
+
+  fun pausePlayback() {
+    playbackJob?.cancel()
+    playbackJob = null
+    _uiState.update { it.copy(isPlaying = false) }
+  }
+
+  fun resetPlayback() {
+    pausePlayback()
+    seekTo(0)
+  }
+
+  fun cyclePlaybackSpeed() {
+    _uiState.update { s ->
+      val next =
+        when (s.playbackSpeed) {
+          0.5f -> 1f
+          1f -> 2f
+          else -> 0.5f
+        }
+      s.copy(playbackSpeed = next)
+    }
+  }
+
+  fun toggleLooping() = _uiState.update { it.copy(isLooping = !it.isLooping) }
+
+  fun toggleRecording() =
+    _uiState.update {
+      val next = !it.isRecording
+      it.copy(isRecording = next, statusMessage = if (next) "Auto-Keyframe Recording ON" else "Recording OFF")
+    }
+
+  fun extendTimelineDuration() {
+    _uiState.update { s ->
+      val nextDur = if (s.project.durationMs >= 3000) 1000 else s.project.durationMs + 500
+      s.copy(
+        project = s.project.copy(durationMs = nextDur),
+        currentTimeMs = s.currentTimeMs.coerceAtMost(nextDur),
+        statusMessage = "Clip duration: ${nextDur}ms",
+      )
+    }
+  }
+
+  // --- SAVE / LOAD / EXPORT ---
+
+  fun saveCurrentProject() {
+    val s = _uiState.value
+    ProjectSerializer.saveProjectLocally(getApplication(), s.project)
+    _uiState.update {
+      it.copy(
+        savedProjects = ProjectSerializer.listSavedProjects(getApplication()),
+        statusMessage = "Saved '${s.project.name}'",
+      )
+    }
+  }
+
+  fun createNewProject(name: String = "New character") {
+    pausePlayback()
+    undoStack.clear()
+    redoStack.clear()
+    val project = createStarterProject(name)
+    _uiState.update {
+      it.copy(
+        project = project,
+        selectedLayerId = project.layers.firstOrNull()?.id,
+        selectedBoneId = project.bones.firstOrNull()?.id,
+        selectedPointId = null,
+        activeDrawingLayerId = null,
+        currentTimeMs = 0,
+        liveBonePoses = emptyMap(),
+        canUndo = false,
+        canRedo = false,
+        isProjectSheetOpen = false,
+        referencePhotoBitmap = null,
+        statusMessage = "Created '$name'",
+      )
+    }
+  }
+
+  fun loadProject(project: RigProject) {
+    pausePlayback()
+    undoStack.clear()
+    redoStack.clear()
+    val refBitmap = project.referencePhotoPath?.let { ReferencePhotoLoader.loadCachedImageBitmap(it) }
+    _uiState.update {
+      it.copy(
+        project = project,
+        selectedLayerId = project.layers.firstOrNull()?.id,
+        selectedBoneId = project.bones.firstOrNull()?.id,
+        selectedPointId = null,
+        activeDrawingLayerId = null,
+        currentTimeMs = 0,
+        liveBonePoses = VectorMath.interpolateBonePoses(project.bones, project.keyframes, 0),
+        canUndo = false,
+        canRedo = false,
+        isProjectSheetOpen = false,
+        referencePhotoBitmap = refBitmap,
+        statusMessage = "Loaded '${project.name}'",
+      )
+    }
+  }
+
+  // --- REFERENCE PHOTO ---
+
+  fun toggleReferencePhotoSheet(open: Boolean? = null) =
+    _uiState.update { it.copy(isReferencePhotoSheetOpen = open ?: !it.isReferencePhotoSheetOpen) }
+
+  fun setReferencePhotoFromUri(uri: Uri) {
+    viewModelScope.launch {
+      val result = withContext(Dispatchers.IO) { ReferencePhotoLoader.loadAndCacheReferencePhoto(getApplication(), uri) }
+      if (result != null) {
+        val (path, bitmap) = result
+        _uiState.update {
+          it.copy(
+            project =
+              it.project.copy(
+                referencePhotoPath = path,
+                referencePhotoVisible = true,
+              ),
+            referencePhotoBitmap = bitmap,
+            statusMessage = "Reference photo added",
+          )
+        }
+      } else {
+        _uiState.update { it.copy(statusMessage = "Could not load photo") }
+      }
+    }
+  }
+
+  fun toggleReferencePhotoVisible() {
+    _uiState.update {
+      val next = !it.project.referencePhotoVisible
+      it.copy(project = it.project.copy(referencePhotoVisible = next))
+    }
+  }
+
+  fun setReferencePhotoOpacity(opacity: Float) {
+    _uiState.update {
+      it.copy(project = it.project.copy(referencePhotoOpacity = opacity.coerceIn(0.05f, 1f)))
+    }
+  }
+
+  fun setReferencePhotoScale(scale: Float) {
+    _uiState.update {
+      it.copy(project = it.project.copy(referencePhotoScale = scale.coerceIn(0.25f, 2.5f)))
+    }
+  }
+
+  fun clearReferencePhoto() {
+    _uiState.update {
+      it.copy(
+        project = it.project.copy(referencePhotoPath = null, referencePhotoVisible = true),
+        referencePhotoBitmap = null,
+        statusMessage = "Reference photo cleared",
+      )
+    }
+  }
+
+  fun deleteSavedProject(projectId: String) {
+    ProjectSerializer.deleteSavedProject(getApplication(), projectId)
+    _uiState.update { it.copy(savedProjects = ProjectSerializer.listSavedProjects(getApplication())) }
+  }
+
+  fun exportProjectZipIntent(): Intent {
+    val ctx = getApplication<Application>()
+    val zipFile = ProjectSerializer.exportProjectZip(ctx, _uiState.value.project)
+    val uri = FileProvider.getUriForFile(ctx, "${ctx.packageName}.fileprovider", zipFile)
+    return Intent(Intent.ACTION_SEND).apply {
+      type = "application/zip"
+      putExtra(Intent.EXTRA_STREAM, uri)
+      addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    }
+  }
+}

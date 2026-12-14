@@ -1,0 +1,519 @@
+package com.moto1.rig.ui.components
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.FolderOpen
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.LockOpen
+import androidx.compose.material.icons.filled.Save
+import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.layout.height
+import androidx.compose.material.icons.filled.PhotoLibrary
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.ui.layout.ContentScale
+import kotlin.math.roundToInt
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import com.example.ui.theme.StudioBorder
+import com.example.ui.theme.StudioElevated
+import com.example.ui.theme.StudioMuted
+import com.example.ui.theme.StudioPanel
+import com.example.ui.theme.StudioRed
+import com.example.ui.theme.StudioTeal
+import com.example.ui.theme.StudioTealMuted
+import com.example.ui.theme.StudioText
+import com.example.ui.theme.StudioYellow
+import com.moto1.rig.model.RigProject
+import com.moto1.rig.viewmodel.RigUiState
+
+@Composable
+fun SwitchLayerDialog(
+  state: RigUiState,
+  onDismiss: () -> Unit,
+  onSelectLayer: (String) -> Unit,
+  onToggleVisible: (String) -> Unit,
+  onToggleLock: (String) -> Unit,
+  onDeleteLayer: (String) -> Unit,
+  onAddLayer: () -> Unit,
+  onToggleRefVisible: () -> Unit,
+  onClearRefPhoto: () -> Unit,
+  onOpenRefPhoto: () -> Unit,
+) {
+  Dialog(onDismissRequest = onDismiss) {
+    Column(
+      modifier =
+        Modifier
+          .fillMaxWidth()
+          .clip(RoundedCornerShape(14.dp))
+          .background(StudioPanel)
+          .border(1.dp, StudioBorder, RoundedCornerShape(14.dp))
+          .padding(14.dp),
+    ) {
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        Text("Switch Layer", color = StudioText, fontSize = 15.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+        IconButton(onClick = onAddLayer, modifier = Modifier.size(34.dp).testTag("layer_add_button")) {
+          Icon(Icons.Filled.Add, contentDescription = "Add Layer", tint = StudioTeal)
+        }
+        IconButton(onClick = onDismiss, modifier = Modifier.size(34.dp).testTag("layer_close_button")) {
+          Icon(Icons.Filled.Close, contentDescription = "Close", tint = StudioMuted)
+        }
+      }
+
+      HorizontalDivider(color = StudioBorder, modifier = Modifier.padding(vertical = 6.dp))
+
+      if (state.project.layers.isEmpty()) {
+        Text(
+          "No vector layers yet. Draw with Pen or tap +.",
+          color = StudioMuted,
+          fontSize = 12.sp,
+          modifier = Modifier.padding(vertical = 18.dp),
+        )
+      } else {
+        LazyColumn(
+          modifier = Modifier.fillMaxWidth().heightIn(max = 280.dp),
+          verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+          items(state.project.layers.reversed(), key = { it.id }) { layer ->
+            val selected = layer.id == state.selectedLayerId
+            val boundCount = layer.points.count { it.boundBoneId != null }
+            Row(
+              modifier =
+                Modifier
+                  .fillMaxWidth()
+                  .clip(RoundedCornerShape(9.dp))
+                  .background(if (selected) StudioTealMuted else StudioElevated)
+                  .border(1.dp, if (selected) StudioTeal else StudioBorder, RoundedCornerShape(9.dp))
+                  .clickable { onSelectLayer(layer.id) }
+                  .padding(horizontal = 10.dp, vertical = 7.dp)
+                  .testTag("layer_item_${layer.id}"),
+              verticalAlignment = Alignment.CenterVertically,
+            ) {
+              Box(
+                modifier =
+                  Modifier
+                    .size(18.dp)
+                    .clip(CircleShape)
+                    .background(layer.fillColorArgb?.let { Color(it) } ?: Color.Transparent)
+                    .border(2.dp, Color(layer.strokeColorArgb), CircleShape),
+              )
+              Spacer(Modifier.width(8.dp))
+              Column(modifier = Modifier.weight(1f)) {
+                Text(
+                  text = layer.name,
+                  color = if (layer.isVisible) StudioText else StudioMuted,
+                  fontSize = 13.sp,
+                  fontWeight = FontWeight.SemiBold,
+                )
+                Text(
+                  text = "${layer.points.size} pts • $boundCount bound",
+                  color = StudioMuted,
+                  fontSize = 10.sp,
+                )
+              }
+
+              IconButton(
+                onClick = { onToggleVisible(layer.id) },
+                modifier = Modifier.size(32.dp).testTag("layer_vis_${layer.id}"),
+              ) {
+                Icon(
+                  if (layer.isVisible) Icons.Filled.Visibility else Icons.Filled.VisibilityOff,
+                  contentDescription = "Hide/Show Layer",
+                  tint = if (layer.isVisible) StudioText else StudioMuted,
+                  modifier = Modifier.size(17.dp),
+                )
+              }
+
+              IconButton(
+                onClick = { onToggleLock(layer.id) },
+                modifier = Modifier.size(32.dp).testTag("layer_lock_${layer.id}"),
+              ) {
+                Icon(
+                  if (layer.isLocked) Icons.Filled.Lock else Icons.Filled.LockOpen,
+                  contentDescription = "Lock/Unlock Layer",
+                  tint = if (layer.isLocked) StudioYellow else StudioMuted,
+                  modifier = Modifier.size(17.dp),
+                )
+              }
+
+              IconButton(
+                onClick = { onDeleteLayer(layer.id) },
+                modifier = Modifier.size(32.dp).testTag("layer_delete_${layer.id}"),
+              ) {
+                Icon(
+                  Icons.Filled.DeleteOutline,
+                  contentDescription = "Delete Layer",
+                  tint = StudioRed,
+                  modifier = Modifier.size(17.dp),
+                )
+              }
+            }
+          }
+        }
+      }
+
+      if (state.referencePhotoBitmap != null) {
+        HorizontalDivider(color = StudioBorder, modifier = Modifier.padding(vertical = 8.dp))
+        Row(
+          modifier =
+            Modifier
+              .fillMaxWidth()
+              .clip(RoundedCornerShape(9.dp))
+              .background(StudioElevated)
+              .border(1.dp, StudioBorder, RoundedCornerShape(9.dp))
+              .clickable(onClick = onOpenRefPhoto)
+              .padding(horizontal = 10.dp, vertical = 7.dp)
+              .testTag("layer_ref_photo_row"),
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          Icon(Icons.Filled.PhotoLibrary, contentDescription = null, tint = StudioTeal, modifier = Modifier.size(18.dp))
+          Spacer(Modifier.width(8.dp))
+          Column(modifier = Modifier.weight(1f)) {
+            Text("Reference Photo", color = StudioText, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+            Text(
+              "Opacity ${(state.project.referencePhotoOpacity * 100).roundToInt()}% • Scale ${String.format("%.2fx", state.project.referencePhotoScale)}",
+              color = StudioMuted,
+              fontSize = 10.sp,
+            )
+          }
+          IconButton(onClick = onToggleRefVisible, modifier = Modifier.size(32.dp).testTag("layer_ref_vis_button")) {
+            Icon(
+              if (state.project.referencePhotoVisible) Icons.Filled.Visibility else Icons.Filled.VisibilityOff,
+              contentDescription = "Toggle Reference Photo",
+              tint = if (state.project.referencePhotoVisible) StudioText else StudioMuted,
+              modifier = Modifier.size(17.dp),
+            )
+          }
+          IconButton(onClick = onClearRefPhoto, modifier = Modifier.size(32.dp).testTag("layer_ref_delete_button")) {
+            Icon(Icons.Filled.DeleteOutline, contentDescription = "Remove Reference Photo", tint = StudioRed, modifier = Modifier.size(17.dp))
+          }
+        }
+      }
+    }
+  }
+}
+
+@Composable
+fun ReferencePhotoDialog(
+  state: RigUiState,
+  onDismiss: () -> Unit,
+  onPickPhoto: () -> Unit,
+  onToggleVisible: () -> Unit,
+  onOpacityChange: (Float) -> Unit,
+  onScaleChange: (Float) -> Unit,
+  onClearPhoto: () -> Unit,
+  onResetCamera: () -> Unit,
+) {
+  Dialog(onDismissRequest = onDismiss) {
+    Column(
+      modifier =
+        Modifier
+          .fillMaxWidth()
+          .clip(RoundedCornerShape(14.dp))
+          .background(StudioPanel)
+          .border(1.dp, StudioBorder, RoundedCornerShape(14.dp))
+          .padding(14.dp),
+      verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+      Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text("Reference Photo & Camera", color = StudioText, fontSize = 15.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+        IconButton(onClick = onDismiss, modifier = Modifier.size(32.dp).testTag("ref_photo_close_button")) {
+          Icon(Icons.Filled.Close, contentDescription = "Close", tint = StudioMuted)
+        }
+      }
+
+      val bitmap = state.referencePhotoBitmap
+      if (bitmap != null) {
+        Box(
+          modifier =
+            Modifier
+              .fillMaxWidth()
+              .height(120.dp)
+              .clip(RoundedCornerShape(10.dp))
+              .background(StudioElevated)
+              .border(1.dp, StudioBorder, RoundedCornerShape(10.dp)),
+          contentAlignment = Alignment.Center,
+        ) {
+          Image(
+            bitmap = bitmap,
+            contentDescription = "Selected Reference Photo",
+            contentScale = ContentScale.Fit,
+            alpha = if (state.project.referencePhotoVisible) state.project.referencePhotoOpacity else 0.25f,
+            modifier = Modifier.fillMaxWidth().height(112.dp),
+          )
+        }
+      } else {
+        Box(
+          modifier =
+            Modifier
+              .fillMaxWidth()
+              .height(84.dp)
+              .clip(RoundedCornerShape(10.dp))
+              .background(StudioElevated)
+              .border(1.dp, StudioBorder, RoundedCornerShape(10.dp)),
+          contentAlignment = Alignment.Center,
+        ) {
+          Text("Pick a photo from your device to trace & rig over", color = StudioMuted, fontSize = 12.sp)
+        }
+      }
+
+      Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Button(
+          onClick = onPickPhoto,
+          colors = ButtonDefaults.buttonColors(containerColor = StudioTeal),
+          modifier = Modifier.weight(1f).testTag("ref_pick_photo_button"),
+        ) {
+          Icon(Icons.Filled.PhotoLibrary, contentDescription = null, modifier = Modifier.size(16.dp))
+          Spacer(Modifier.width(6.dp))
+          Text(if (bitmap == null) "Choose Photo" else "Change Photo", fontSize = 12.sp)
+        }
+
+        OutlinedButton(
+          onClick = {
+            onResetCamera()
+            onDismiss()
+          },
+          modifier = Modifier.testTag("ref_reset_view_button"),
+        ) {
+          Text("Reset View", color = StudioText, fontSize = 12.sp)
+        }
+      }
+
+      if (bitmap != null) {
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+          Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text("Opacity", color = StudioMuted, fontSize = 11.sp, modifier = Modifier.weight(1f))
+            Text("${(state.project.referencePhotoOpacity * 100).roundToInt()}%", color = StudioText, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+          }
+          Slider(
+            value = state.project.referencePhotoOpacity,
+            onValueChange = onOpacityChange,
+            valueRange = 0.05f..1f,
+            colors = SliderDefaults.colors(thumbColor = StudioTeal, activeTrackColor = StudioTeal, inactiveTrackColor = StudioElevated),
+            modifier = Modifier.fillMaxWidth().height(26.dp).testTag("ref_opacity_slider"),
+          )
+
+          Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text("Scale", color = StudioMuted, fontSize = 11.sp, modifier = Modifier.weight(1f))
+            Text(String.format("%.2fx", state.project.referencePhotoScale), color = StudioText, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+          }
+          Slider(
+            value = state.project.referencePhotoScale,
+            onValueChange = onScaleChange,
+            valueRange = 0.25f..2.5f,
+            colors = SliderDefaults.colors(thumbColor = StudioYellow, activeTrackColor = StudioYellow, inactiveTrackColor = StudioElevated),
+            modifier = Modifier.fillMaxWidth().height(26.dp).testTag("ref_scale_slider"),
+          )
+        }
+
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+          OutlinedButton(
+            onClick = onToggleVisible,
+            modifier = Modifier.weight(1f).testTag("ref_toggle_visibility_button"),
+          ) {
+            Icon(
+              if (state.project.referencePhotoVisible) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
+              contentDescription = null,
+              tint = StudioText,
+              modifier = Modifier.size(15.dp),
+            )
+            Spacer(Modifier.width(5.dp))
+            Text(if (state.project.referencePhotoVisible) "Hide" else "Show", color = StudioText, fontSize = 12.sp)
+          }
+
+          OutlinedButton(
+            onClick = onClearPhoto,
+            modifier = Modifier.weight(1f).testTag("ref_clear_photo_button"),
+          ) {
+            Icon(Icons.Filled.DeleteOutline, contentDescription = null, tint = StudioRed, modifier = Modifier.size(15.dp))
+            Spacer(Modifier.width(5.dp))
+            Text("Remove", color = StudioRed, fontSize = 12.sp)
+          }
+        }
+      }
+    }
+  }
+}
+
+@Composable
+fun ProjectManagerDialog(
+  state: RigUiState,
+  onDismiss: () -> Unit,
+  onSaveCurrent: () -> Unit,
+  onExportZip: () -> Unit,
+  onCreateNew: () -> Unit,
+  onLoadProject: (RigProject) -> Unit,
+  onDeleteProject: (String) -> Unit,
+) {
+  Dialog(onDismissRequest = onDismiss) {
+    Column(
+      modifier =
+        Modifier
+          .fillMaxWidth()
+          .clip(RoundedCornerShape(14.dp))
+          .background(StudioPanel)
+          .border(1.dp, StudioBorder, RoundedCornerShape(14.dp))
+          .padding(14.dp),
+      verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+      Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text("MOTO 1 Projects", color = StudioText, fontSize = 15.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+        IconButton(onClick = onDismiss, modifier = Modifier.size(32.dp)) {
+          Icon(Icons.Filled.Close, contentDescription = "Close", tint = StudioMuted)
+        }
+      }
+
+      Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Button(
+          onClick = onSaveCurrent,
+          colors = ButtonDefaults.buttonColors(containerColor = StudioTeal),
+          modifier = Modifier.weight(1f).testTag("proj_save_button"),
+        ) {
+          Icon(Icons.Filled.Save, contentDescription = null, modifier = Modifier.size(16.dp))
+          Spacer(Modifier.width(4.dp))
+          Text("Save", fontSize = 12.sp)
+        }
+
+        OutlinedButton(
+          onClick = onExportZip,
+          modifier = Modifier.weight(1f).testTag("proj_export_zip_button"),
+        ) {
+          Icon(Icons.Filled.Share, contentDescription = null, tint = StudioYellow, modifier = Modifier.size(16.dp))
+          Spacer(Modifier.width(4.dp))
+          Text("Export ZIP", color = StudioYellow, fontSize = 12.sp)
+        }
+      }
+
+      OutlinedButton(
+        onClick = onCreateNew,
+        modifier = Modifier.fillMaxWidth().testTag("proj_new_button"),
+      ) {
+        Icon(Icons.Filled.Add, contentDescription = null, tint = StudioText, modifier = Modifier.size(16.dp))
+        Spacer(Modifier.width(4.dp))
+        Text("New Blank Character", color = StudioText, fontSize = 12.sp)
+      }
+
+      HorizontalDivider(color = StudioBorder)
+      Text("Saved Characters", color = StudioMuted, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+
+      if (state.savedProjects.isEmpty()) {
+        Text("No saved projects yet. Tap Save to store this character.", color = StudioMuted, fontSize = 12.sp)
+      } else {
+        LazyColumn(
+          modifier = Modifier.fillMaxWidth().heightIn(max = 200.dp),
+          verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+          items(state.savedProjects, key = { it.id }) { proj ->
+            Row(
+              modifier =
+                Modifier
+                  .fillMaxWidth()
+                  .clip(RoundedCornerShape(8.dp))
+                  .background(StudioElevated)
+                  .clickable { onLoadProject(proj) }
+                  .padding(horizontal = 10.dp, vertical = 8.dp),
+              verticalAlignment = Alignment.CenterVertically,
+            ) {
+              Icon(Icons.Filled.FolderOpen, contentDescription = null, tint = StudioTeal, modifier = Modifier.size(18.dp))
+              Spacer(Modifier.width(8.dp))
+              Column(modifier = Modifier.weight(1f)) {
+                Text(proj.name, color = StudioText, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                Text("${proj.layers.size} layers • ${proj.bones.size} bones", color = StudioMuted, fontSize = 10.sp)
+              }
+              IconButton(onClick = { onDeleteProject(proj.id) }, modifier = Modifier.size(30.dp)) {
+                Icon(Icons.Filled.DeleteOutline, contentDescription = "Delete Project", tint = StudioRed, modifier = Modifier.size(16.dp))
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+@Composable
+fun RenameProjectDialog(
+  currentName: String,
+  onDismiss: () -> Unit,
+  onConfirm: (String) -> Unit,
+) {
+  var text by remember(currentName) { mutableStateOf(currentName) }
+  AlertDialog(
+    onDismissRequest = onDismiss,
+    containerColor = StudioPanel,
+    title = { Text("Rename Character", color = StudioText, fontSize = 16.sp, fontWeight = FontWeight.Bold) },
+    text = {
+      OutlinedTextField(
+        value = text,
+        onValueChange = { text = it },
+        singleLine = true,
+        colors =
+          OutlinedTextFieldDefaults.colors(
+            focusedTextColor = StudioText,
+            unfocusedTextColor = StudioText,
+            focusedBorderColor = StudioTeal,
+            unfocusedBorderColor = StudioBorder,
+          ),
+        modifier = Modifier.fillMaxWidth().testTag("rename_input"),
+      )
+    },
+    confirmButton = {
+      TextButton(onClick = { onConfirm(text) }, modifier = Modifier.testTag("rename_confirm")) {
+        Text("Save", color = StudioTeal, fontWeight = FontWeight.Bold)
+      }
+    },
+    dismissButton = {
+      TextButton(onClick = onDismiss) {
+        Text("Cancel", color = StudioMuted)
+      }
+    },
+  )
+}
