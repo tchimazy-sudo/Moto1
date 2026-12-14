@@ -127,6 +127,12 @@ enum class ColorTarget {
   FILL,
 }
 
+enum class EraserTarget {
+  BOTH,
+  DRAWING,
+  BONES,
+}
+
 enum class ActiveTool {
   SELECT,
   PEN,

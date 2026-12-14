@@ -391,6 +391,92 @@ object VectorMath {
     )
   }
 
+  data class VectorEraseHit(
+    val distance: Float,
+    val replacementLayers: List<VectorShapeLayer>,
+  )
+
+  fun eraseVectorShapeAt(
+    layer: VectorShapeLayer,
+    posedPoints: List<VectorPoint>,
+    stagePos: Vec2,
+    hitRadius: Float,
+  ): VectorEraseHit? {
+    if (layer.points.isEmpty() || posedPoints.size != layer.points.size) return null
+
+    var bestPtIdx = -1
+    var bestPtDist = Float.MAX_VALUE
+    posedPoints.forEachIndexed { idx, pt ->
+      val d = pt.pos.distanceTo(stagePos)
+      if (d <= hitRadius && d < bestPtDist) {
+        bestPtDist = d
+        bestPtIdx = idx
+      }
+    }
+
+    if (bestPtIdx >= 0) {
+      if (layer.points.size <= 2) {
+        return VectorEraseHit(bestPtDist, emptyList())
+      }
+      if (!layer.isClosed) {
+        val left = layer.points.subList(0, bestPtIdx)
+        val right = layer.points.subList(bestPtIdx + 1, layer.points.size)
+        val out = mutableListOf<VectorShapeLayer>()
+        if (left.size >= 2) {
+          out.add(layer.copy(points = left.toList()))
+        }
+        if (right.size >= 2) {
+          val id = if (out.isEmpty()) layer.id else newId()
+          val name = if (out.isEmpty()) layer.name else "${layer.name} (part)"
+          out.add(layer.copy(id = id, name = name, points = right.toList()))
+        }
+        return VectorEraseHit(bestPtDist, out)
+      } else {
+        if (layer.points.size <= 3) {
+          val remaining = layer.points.toMutableList().apply { removeAt(bestPtIdx) }
+          return if (remaining.size < 2) {
+            VectorEraseHit(bestPtDist, emptyList())
+          } else {
+            VectorEraseHit(bestPtDist, listOf(layer.copy(points = remaining, isClosed = false)))
+          }
+        }
+        val rotated =
+          (layer.points.subList(bestPtIdx + 1, layer.points.size) +
+            layer.points.subList(0, bestPtIdx)).toList()
+        return VectorEraseHit(bestPtDist, listOf(layer.copy(points = rotated, isClosed = false)))
+      }
+    }
+
+    val segHit = findClosestSegment(posedPoints, layer.isClosed, stagePos) ?: return null
+    val segThreshold = hitRadius + layer.strokeWidth * 0.45f
+    if (segHit.third > segThreshold) return null
+
+    val segIdx = segHit.first
+    val segDist = segHit.third
+    if (layer.points.size <= 2) {
+      return VectorEraseHit(segDist, emptyList())
+    }
+    return if (layer.isClosed) {
+      val rotated =
+        (layer.points.subList(segIdx + 1, layer.points.size) +
+          layer.points.subList(0, segIdx + 1)).toList()
+      VectorEraseHit(segDist, listOf(layer.copy(points = rotated, isClosed = false)))
+    } else {
+      val left = layer.points.subList(0, segIdx + 1)
+      val right = layer.points.subList(segIdx + 1, layer.points.size)
+      val out = mutableListOf<VectorShapeLayer>()
+      if (left.size >= 2) {
+        out.add(layer.copy(points = left.toList()))
+      }
+      if (right.size >= 2) {
+        val id = if (out.isEmpty()) layer.id else newId()
+        val name = if (out.isEmpty()) layer.name else "${layer.name} (part)"
+        out.add(layer.copy(id = id, name = name, points = right.toList()))
+      }
+      VectorEraseHit(segDist, out)
+    }
+  }
+
   fun evaluatePosedPoints(
     layer: VectorShapeLayer,
     posedBones: Map<String, ResolvedBone>,

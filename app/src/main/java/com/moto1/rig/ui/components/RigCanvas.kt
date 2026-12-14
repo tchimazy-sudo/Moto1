@@ -2,11 +2,17 @@ package com.moto1.rig.ui.components
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -42,14 +48,20 @@ import kotlin.math.min
 import kotlin.math.roundToInt
 import com.example.ui.theme.StudioBg
 import com.example.ui.theme.StudioBlue
+import com.example.ui.theme.StudioBorder
 import com.example.ui.theme.StudioCyan
+import com.example.ui.theme.StudioElevated
+import com.example.ui.theme.StudioMuted
 import com.example.ui.theme.StudioPanel
+import com.example.ui.theme.StudioRed
 import com.example.ui.theme.StudioTeal
+import com.example.ui.theme.StudioTealMuted
 import com.example.ui.theme.StudioText
 import com.example.ui.theme.StudioYellow
 import com.moto1.rig.engine.VectorMath
 import com.moto1.rig.model.ActiveTool
 import com.moto1.rig.model.EditorMode
+import com.moto1.rig.model.EraserTarget
 import com.moto1.rig.model.PointMode
 import com.moto1.rig.model.ResolvedBone
 import com.moto1.rig.model.Vec2
@@ -72,6 +84,7 @@ private enum class DragTarget {
   MOVE_REF_PHOTO,
   SCALE_REF_PHOTO,
   ROTATE_REF_PHOTO,
+  ERASE_STROKE,
   PAN_CANVAS,
 }
 
@@ -121,7 +134,9 @@ fun RigCanvas(
   onUpdateShapePreview: (ShapePreview?) -> Unit,
   onCommitShapePreview: (ShapePreview) -> Unit,
   onMoveLayerBy: (String, Vec2) -> Unit,
-  onEraseAt: (Vec2) -> Unit,
+  onEraseAt: (Vec2, Boolean) -> Unit,
+  onSetEraserTarget: (EraserTarget) -> Unit,
+  onSetEraserRadius: (Float) -> Unit,
   onAddBone: (Vec2, Vec2) -> Unit,
   onSelectBone: (String?) -> Unit,
   onPoseBoneToTarget: (String, Vec2, Boolean) -> Unit,
@@ -141,6 +156,7 @@ fun RigCanvas(
   val doubleTapSlopPx = with(density) { 28.dp.toPx() }
 
   var boneDraft by remember { mutableStateOf<Pair<Vec2, Vec2>?>(null) }
+  var eraserCursorScreen by remember { mutableStateOf<Offset?>(null) }
 
   // Double-tap tracker across gestures
   var lastTapTimeMs by remember { mutableStateOf(0L) }
@@ -200,12 +216,21 @@ fun RigCanvas(
               var transactionStarted = false
               var freehandList = mutableListOf(downStage)
               var shapeStart = downStage
+              var lastEraseStage: Vec2? = null
 
               fun ensureTransaction() {
                 if (!transactionStarted) {
                   transactionStarted = true
                   onBeginTransaction()
                 }
+              }
+
+              if (s.activeTool == ActiveTool.ERASER) {
+                dragTarget = DragTarget.ERASE_STROKE
+                eraserCursorScreen = downScreen
+                lastEraseStage = downStage
+                ensureTransaction()
+                onEraseAt(downStage, false)
               }
 
               val renderables = collectRenderableShapes(s)
@@ -369,7 +394,7 @@ fun RigCanvas(
                       boneDraft = downStage to downStage
                       DragTarget.NEW_BONE
                     }
-                    ActiveTool.ERASER -> DragTarget.NONE
+                    ActiveTool.ERASER -> DragTarget.ERASE_STROKE
                     ActiveTool.PEN -> DragTarget.NONE
                     ActiveTool.SELECT -> {
                       if (hitRefBody && (s.isReferencePhotoSelected || hitVectorLayerInSelect == null)) {
@@ -494,20 +519,37 @@ fun RigCanvas(
                       val deltaAngle = VectorMath.shortestAngleDelta(initialRefRotAngle, curAngle)
                       onSetReferencePhotoRotation(initialRefRotDeg + deltaAngle)
                     }
+                    DragTarget.ERASE_STROKE -> {
+                      eraserCursorScreen = curScreen
+                      val prev = lastEraseStage ?: downStage
+                      val step = (liveS.eraserRadius * 0.4f / liveS.zoom).coerceAtLeast(3f)
+                      val dist = prev.distanceTo(curStage)
+                      if (dist >= step) {
+                        val count = (dist / step).toInt().coerceIn(1, 20)
+                        for (k in 1..count) {
+                          val pt = prev.lerp(curStage, k / count.toFloat())
+                          onEraseAt(pt, false)
+                        }
+                        lastEraseStage = curStage
+                      }
+                    }
                     DragTarget.PAN_CANVAS -> {
                       onPanBy(Vec2(deltaScreen.x, deltaScreen.y))
                     }
                     DragTarget.NONE -> Unit
                   }
+                } else if (dragTarget == DragTarget.ERASE_STROKE) {
+                  eraserCursorScreen = curScreen
                 }
               }
+
+              eraserCursorScreen = null
+              lastEraseStage = null
 
               // Pointer UP handling
               if (!moved) {
                 when {
-                  s.activeTool == ActiveTool.ERASER -> {
-                    onEraseAt(downStage)
-                  }
+                  s.activeTool == ActiveTool.ERASER -> Unit
                   dragTarget == DragTarget.VECTOR_POINT -> {
                     val activeLayer = s.activeDrawingLayerId?.let { id -> s.project.layers.find { it.id == id } }
                     val isClosingPenTap =
@@ -744,32 +786,124 @@ fun RigCanvas(
           drawCircle(color = StudioTeal, radius = 5.dp.toPx(), center = corner)
         }
       }
+
+      // 9. Live Eraser Brush Ring while dragging/tapping
+      if (state.activeTool == ActiveTool.ERASER) {
+        eraserCursorScreen?.let { cursor ->
+          drawCircle(
+            color = StudioRed.copy(alpha = 0.16f),
+            radius = state.eraserRadius,
+            center = cursor,
+          )
+          drawCircle(
+            color = StudioRed.copy(alpha = 0.85f),
+            radius = state.eraserRadius,
+            center = cursor,
+            style = Stroke(width = 1.8.dp.toPx()),
+          )
+        }
+      }
     }
 
-    // Subtle floating mode/tool hint pill in top-left of canvas
-    val toolLabel =
-      when {
-        state.isEyedropperActive -> "Eyedropper: Tap anywhere on canvas or photo to pick color"
-        state.activeDrawingLayerId != null -> "Tap points • Tap 1st dot to close • ✓ finish"
-        state.isReferencePhotoSelected && state.activeTool == ActiveTool.SELECT -> "Ref Photo: Drag move • Pinch/corners scale • Top dot rotate"
-        state.activeTool == ActiveTool.PEN -> "Pen: Tap points • 2xTap line/point"
-        state.activeTool == ActiveTool.BONE -> "Bone: Drag on canvas to add bone"
-        state.editorMode == EditorMode.ANIMATE -> "Animate: Drag bones to pose • Tap dots to edit"
-        else -> "Draw: Drag blue dots & Bezier handles"
+    // Subtle floating mode/tool hint pill + Eraser mode controls in top-left of canvas
+    Column(
+      modifier = Modifier.align(Alignment.TopStart).padding(8.dp),
+      verticalArrangement = Arrangement.spacedBy(5.dp),
+    ) {
+      val toolLabel =
+        when {
+          state.isEyedropperActive -> "Eyedropper: Tap anywhere on canvas or photo to pick color"
+          state.activeTool == ActiveTool.ERASER -> {
+            val modeText =
+              when (state.eraserTarget) {
+                EraserTarget.BOTH -> "Draw + Bones"
+                EraserTarget.DRAWING -> "Draw Only"
+                EraserTarget.BONES -> "Bones Only"
+              }
+            "Eraser ($modeText): Tap or drag across strokes & bones"
+          }
+          state.activeDrawingLayerId != null -> "Tap points • Tap 1st dot to close • ✓ finish"
+          state.isReferencePhotoSelected && state.activeTool == ActiveTool.SELECT -> "Ref Photo: Drag move • Pinch/corners scale • Top dot rotate"
+          state.activeTool == ActiveTool.PEN -> "Pen: Tap points • 2xTap line/point"
+          state.activeTool == ActiveTool.BONE -> "Bone: Drag on canvas to add bone"
+          state.editorMode == EditorMode.ANIMATE -> "Animate: Drag bones to pose • Tap dots to edit"
+          else -> "Draw: Drag blue dots & Bezier handles"
+        }
+      Text(
+        text = toolLabel,
+        color = StudioText.copy(alpha = 0.78f),
+        fontSize = 10.sp,
+        fontWeight = FontWeight.Medium,
+        modifier =
+          Modifier
+            .clip(RoundedCornerShape(6.dp))
+            .background(StudioPanel.copy(alpha = 0.72f))
+            .padding(horizontal = 8.dp, vertical = 3.dp),
+      )
+
+      if (state.activeTool == ActiveTool.ERASER) {
+        Row(
+          modifier =
+            Modifier
+              .clip(RoundedCornerShape(8.dp))
+              .background(StudioPanel.copy(alpha = 0.92f))
+              .border(1.dp, StudioBorder, RoundedCornerShape(8.dp))
+              .padding(horizontal = 6.dp, vertical = 4.dp)
+              .testTag("eraser_controls_bar"),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+          val targets =
+            listOf(
+              EraserTarget.BOTH to "Both",
+              EraserTarget.DRAWING to "Draw",
+              EraserTarget.BONES to "Bones",
+            )
+          targets.forEach { (target, label) ->
+            val selected = state.eraserTarget == target
+            Box(
+              modifier =
+                Modifier
+                  .clip(RoundedCornerShape(6.dp))
+                  .background(if (selected) StudioRed.copy(alpha = 0.22f) else StudioElevated)
+                  .border(1.dp, if (selected) StudioRed else StudioBorder, RoundedCornerShape(6.dp))
+                  .clickable { onSetEraserTarget(target) }
+                  .padding(horizontal = 7.dp, vertical = 3.dp)
+                  .testTag("eraser_target_${label.lowercase()}"),
+            ) {
+              Text(
+                text = label,
+                color = if (selected) StudioRed else StudioText,
+                fontSize = 10.sp,
+                fontWeight = FontWeight.Bold,
+              )
+            }
+          }
+
+          val sizes = listOf(20f to "S", 32f to "M", 52f to "L")
+          sizes.forEach { (rad, szLabel) ->
+            val selected = abs(state.eraserRadius - rad) < 5f
+            Box(
+              modifier =
+                Modifier
+                  .clip(CircleShape)
+                  .background(if (selected) StudioTealMuted else StudioElevated)
+                  .border(1.dp, if (selected) StudioTeal else StudioBorder, CircleShape)
+                  .clickable { onSetEraserRadius(rad) }
+                  .padding(horizontal = 6.dp, vertical = 3.dp)
+                  .testTag("eraser_size_${szLabel.lowercase()}"),
+            ) {
+              Text(
+                text = szLabel,
+                color = if (selected) StudioTeal else StudioMuted,
+                fontSize = 10.sp,
+                fontWeight = FontWeight.Bold,
+              )
+            }
+          }
+        }
       }
-    Text(
-      text = toolLabel,
-      color = StudioText.copy(alpha = 0.78f),
-      fontSize = 10.sp,
-      fontWeight = FontWeight.Medium,
-      modifier =
-        Modifier
-          .align(Alignment.TopStart)
-          .padding(8.dp)
-          .clip(RoundedCornerShape(6.dp))
-          .background(StudioPanel.copy(alpha = 0.72f))
-          .padding(horizontal = 8.dp, vertical = 3.dp),
-    )
+    }
   }
 }
 

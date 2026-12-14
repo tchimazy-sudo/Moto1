@@ -18,6 +18,7 @@ import com.moto1.rig.model.Bone
 import com.moto1.rig.model.BonePose
 import com.moto1.rig.model.ColorTarget
 import com.moto1.rig.model.EditorMode
+import com.moto1.rig.model.EraserTarget
 import com.moto1.rig.model.Keyframe
 import com.moto1.rig.model.PointMode
 import com.moto1.rig.model.ProjectSnapshot
@@ -64,6 +65,8 @@ data class RigUiState(
   val isColorPickerOpen: Boolean = false,
   val isEyedropperActive: Boolean = false,
   val recentColors: List<Long> = listOf(0xFFFFFFFF, 0xFF00BFA5, 0xFFFACC15, 0xFF3B82F6, 0xFFEF4444, 0xFF1E293B),
+  val eraserTarget: EraserTarget = EraserTarget.BOTH,
+  val eraserRadius: Float = 32f,
   val showGrid: Boolean = true,
   val snapToGrid: Boolean = false,
   val showBones: Boolean = true,
@@ -289,6 +292,8 @@ class RigViewModel(application: Application) : AndroidViewModel(application) {
       s.copy(
         activeTool = tool,
         editorMode = nextMode,
+        isEyedropperActive = false,
+        showBones = if (tool == ActiveTool.ERASER && s.eraserTarget == EraserTarget.BONES) true else s.showBones,
         activeDrawingLayerId = if (tool != ActiveTool.PEN) null else s.activeDrawingLayerId,
         isReferencePhotoSelected = if (tool == ActiveTool.SELECT) s.isReferencePhotoSelected else false,
       )
@@ -299,7 +304,7 @@ class RigViewModel(application: Application) : AndroidViewModel(application) {
     _uiState.update { s ->
       val nextMode = if (s.editorMode == EditorMode.ANIMATE) EditorMode.DRAW else EditorMode.ANIMATE
       val nextTool =
-        if (nextMode == EditorMode.ANIMATE && s.activeTool !in listOf(ActiveTool.SELECT, ActiveTool.BONE, ActiveTool.MOVE)) {
+        if (nextMode == EditorMode.ANIMATE && s.activeTool !in listOf(ActiveTool.SELECT, ActiveTool.BONE, ActiveTool.MOVE, ActiveTool.ERASER)) {
           ActiveTool.SELECT
         } else {
           s.activeTool
@@ -946,79 +951,148 @@ class RigViewModel(application: Application) : AndroidViewModel(application) {
     _uiState.update { it.copy(project = updatedProject) }
   }
 
-  // --- ERASER ---
+  // --- ERASER (DRAWING + BONES) ---
 
-  fun eraseAt(stagePos: Vec2) {
+  fun setEraserTarget(target: EraserTarget) {
+    _uiState.update {
+      it.copy(
+        eraserTarget = target,
+        showBones = if (target == EraserTarget.BONES) true else it.showBones,
+        statusMessage =
+          when (target) {
+            EraserTarget.BOTH -> "Eraser: Drawing + Bones"
+            EraserTarget.DRAWING -> "Eraser: Drawing Only"
+            EraserTarget.BONES -> "Eraser: Bones Only"
+          },
+      )
+    }
+  }
+
+  fun setEraserRadius(radius: Float) {
+    _uiState.update { it.copy(eraserRadius = radius.coerceIn(14f, 72f)) }
+  }
+
+  fun eraseAt(stagePos: Vec2, pushUndo: Boolean = true) {
     val s = _uiState.value
     val posedBones = getCurrentResolvedBones()
-    val hitRadius = 22f / s.zoom
+    val hitRadius = s.eraserRadius / s.zoom
 
-    // Check active switch variant shapes first (if visible and unlocked), then regular layers
-    for (group in s.project.switchGroups.reversed()) {
-      if (!group.isVisible || group.isLocked) continue
-      val activeVarId = s.liveSwitchStates[group.id] ?: group.activeVariantId
-      val variant = group.variants.find { it.id == activeVarId } ?: continue
-      for (shape in variant.shapes.reversed()) {
-        if (!shape.isVisible || shape.isLocked) continue
-        val posedPts = VectorMath.evaluatePosedPoints(shape, posedBones)
-        val hitIdx = posedPts.indexOfFirst { it.pos.distanceTo(stagePos) <= hitRadius }
-        if (hitIdx >= 0) {
-          pushUndoSnapshot()
-          val remaining = shape.points.toMutableList().apply { removeAt(hitIdx) }
-          val updatedGroups =
-            s.project.switchGroups.map { g ->
-              if (g.id != group.id) g
-              else g.copy(
-                variants = g.variants.map { v ->
-                  if (v.id != variant.id) v
-                  else v.copy(
-                    shapes =
-                      if (remaining.size < 2) v.shapes.filterNot { it.id == shape.id }
-                      else v.shapes.map { if (it.id == shape.id) it.copy(points = remaining) else it }
-                  )
-                }
-              )
-            }
-          _uiState.update {
-            it.copy(
-              project = it.project.copy(switchGroups = updatedGroups),
-              selectedPointId = null,
-            )
-          }
-          return
+    val allowBones = s.eraserTarget != EraserTarget.DRAWING && (s.showBones || s.eraserTarget == EraserTarget.BONES)
+    val allowDrawing = s.eraserTarget != EraserTarget.BONES
+
+    // 1. Find closest Bone hit
+    var bestBone: ResolvedBone? = null
+    var bestBoneDist = Float.MAX_VALUE
+    if (allowBones) {
+      for (rb in posedBones.values) {
+        val d = VectorMath.perpendicularDistance(stagePos, rb.worldHead, rb.worldTail)
+        if (d <= hitRadius && d < bestBoneDist) {
+          bestBoneDist = d
+          bestBone = rb
         }
       }
     }
 
-    // Check points on visible unlocked layers
-    for (layer in s.project.layers.reversed()) {
-      if (!layer.isVisible || layer.isLocked) continue
-      val posedPts = VectorMath.evaluatePosedPoints(layer, posedBones)
-      val hitIdx = posedPts.indexOfFirst { it.pos.distanceTo(stagePos) <= hitRadius }
-      if (hitIdx >= 0) {
-        pushUndoSnapshot()
-        val remaining = layer.points.toMutableList().apply { removeAt(hitIdx) }
-        val updatedLayers =
-          if (remaining.size < 2) s.project.layers.filterNot { it.id == layer.id }
-          else s.project.layers.map { if (it.id == layer.id) it.copy(points = remaining) else it }
-        _uiState.update {
-          it.copy(
-            project = it.project.copy(layers = updatedLayers),
-            selectedPointId = null,
-            selectedLayerId = updatedLayers.lastOrNull()?.id,
+    // 2. Find closest Vector Drawing hit (Switch layers + regular layers)
+    data class SwitchVectorHit(
+      val groupId: String,
+      val variantId: String,
+      val shapeId: String,
+      val hit: VectorMath.VectorEraseHit,
+    )
+    data class LayerVectorHit(
+      val layerId: String,
+      val hit: VectorMath.VectorEraseHit,
+    )
+
+    var bestSwitchHit: SwitchVectorHit? = null
+    var bestLayerHit: LayerVectorHit? = null
+    var bestDrawingDist = Float.MAX_VALUE
+
+    if (allowDrawing) {
+      for (group in s.project.switchGroups.reversed()) {
+        if (!group.isVisible || group.isLocked) continue
+        val activeVarId = s.liveSwitchStates[group.id] ?: group.activeVariantId
+        val variant = group.variants.find { it.id == activeVarId } ?: continue
+        for (shape in variant.shapes.reversed()) {
+          if (!shape.isVisible || shape.isLocked) continue
+          val posedPts = VectorMath.evaluatePosedPoints(shape, posedBones)
+          val hit = VectorMath.eraseVectorShapeAt(shape, posedPts, stagePos, hitRadius) ?: continue
+          if (hit.distance < bestDrawingDist) {
+            bestDrawingDist = hit.distance
+            bestSwitchHit = SwitchVectorHit(group.id, variant.id, shape.id, hit)
+            bestLayerHit = null
+          }
+        }
+      }
+
+      for (layer in s.project.layers.reversed()) {
+        if (!layer.isVisible || layer.isLocked) continue
+        val posedPts = VectorMath.evaluatePosedPoints(layer, posedBones)
+        val hit = VectorMath.eraseVectorShapeAt(layer, posedPts, stagePos, hitRadius) ?: continue
+        if (hit.distance < bestDrawingDist) {
+          bestDrawingDist = hit.distance
+          bestLayerHit = LayerVectorHit(layer.id, hit)
+          bestSwitchHit = null
+        }
+      }
+    }
+
+    // 3. Pick winner based on EraserTarget and geometric proximity
+    val shouldEraseBone =
+      when (s.eraserTarget) {
+        EraserTarget.BONES -> bestBone != null
+        EraserTarget.DRAWING -> false
+        EraserTarget.BOTH -> bestBone != null && bestBoneDist <= bestDrawingDist
+      }
+
+    if (shouldEraseBone && bestBone != null) {
+      deleteBone(bestBone.bone.id, pushUndo = pushUndo)
+      return
+    }
+
+    bestSwitchHit?.let { sw ->
+      if (pushUndo) pushUndoSnapshot()
+      val updatedGroups =
+        s.project.switchGroups.map { g ->
+          if (g.id != sw.groupId) g
+          else g.copy(
+            variants =
+              g.variants.map { v ->
+                if (v.id != sw.variantId) v
+                else v.copy(
+                  shapes =
+                    v.shapes.flatMap { sh ->
+                      if (sh.id == sw.shapeId) sw.hit.replacementLayers else listOf(sh)
+                    }
+                )
+              }
           )
         }
-        return
+      _uiState.update {
+        it.copy(
+          project = it.project.copy(switchGroups = updatedGroups),
+          selectedPointId = null,
+        )
       }
+      return
     }
 
-    // Check bones if in bone/animate mode
-    val hitBone =
-      posedBones.values.firstOrNull { rb ->
-        VectorMath.perpendicularDistance(stagePos, rb.worldHead, rb.worldTail) <= hitRadius
+    bestLayerHit?.let { lh ->
+      if (pushUndo) pushUndoSnapshot()
+      val updatedLayers =
+        s.project.layers.flatMap { layer ->
+          if (layer.id == lh.layerId) lh.hit.replacementLayers else listOf(layer)
+        }
+      _uiState.update {
+        it.copy(
+          project = it.project.copy(layers = updatedLayers),
+          selectedPointId = null,
+          selectedLayerId =
+            if (updatedLayers.any { l -> l.id == it.selectedLayerId }) it.selectedLayerId
+            else updatedLayers.lastOrNull()?.id,
+        )
       }
-    if (hitBone != null) {
-      deleteBone(hitBone.bone.id)
     }
   }
 
@@ -1175,13 +1249,27 @@ class RigViewModel(application: Application) : AndroidViewModel(application) {
     }
   }
 
-  private fun deleteBone(boneId: String) {
+  fun deleteBone(boneId: String, pushUndo: Boolean = true) {
     val s = _uiState.value
-    pushUndoSnapshot()
+    if (pushUndo) pushUndoSnapshot()
+    val restResolved = VectorMath.resolveBones(s.project.bones)
     val remainingBones =
       s.project.bones
         .filterNot { it.id == boneId }
-        .map { if (it.parentId == boneId) it.copy(parentId = null) else it }
+        .map { bone ->
+          if (bone.parentId == boneId) {
+            val resolved = restResolved[bone.id]
+            if (resolved != null) {
+              bone.copy(
+                parentId = null,
+                restHead = resolved.worldHead,
+                restLocalAngleDeg = resolved.worldAngleDeg,
+              )
+            } else {
+              bone.copy(parentId = null)
+            }
+          } else bone
+        }
     fun unbind(layer: VectorShapeLayer): VectorShapeLayer =
       layer.copy(
         points =
@@ -1196,10 +1284,23 @@ class RigViewModel(application: Application) : AndroidViewModel(application) {
       s.project.switchGroups.map { g ->
         g.copy(variants = g.variants.map { v -> v.copy(shapes = v.shapes.map { unbind(it) }) })
       }
+    val updatedKeyframes =
+      s.project.keyframes.map { kf ->
+        if (kf.bonePoses.containsKey(boneId)) kf.copy(bonePoses = kf.bonePoses - boneId) else kf
+      }
+    val updatedLivePoses = s.liveBonePoses - boneId
     _uiState.update {
       it.copy(
-        project = it.project.copy(bones = remainingBones, layers = updatedLayers, switchGroups = updatedGroups),
-        selectedBoneId = remainingBones.firstOrNull()?.id,
+        project =
+          it.project.copy(
+            bones = remainingBones,
+            layers = updatedLayers,
+            switchGroups = updatedGroups,
+            keyframes = updatedKeyframes,
+          ),
+        liveBonePoses = updatedLivePoses,
+        selectedBoneId =
+          if (it.selectedBoneId == boneId) remainingBones.firstOrNull()?.id else it.selectedBoneId,
       )
     }
   }
