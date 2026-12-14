@@ -190,14 +190,29 @@ fun MotoStudioScreen(
         }
 
         // Collapsible "▲ Tools" Drawer (CLOSED by default)
+        val selectedOpacity =
+          state.selectedLayerId?.let { selId ->
+            state.project.layers.find { it.id == selId }?.opacity
+              ?: state.project.switchGroups
+                .asSequence()
+                .flatMap { it.variants.asSequence() }
+                .flatMap { it.shapes.asSequence() }
+                .find { it.id == selId }
+                ?.opacity
+          } ?: 1f
+
         ToolsDrawerOverlay(
           state = state,
+          selectedLayerOpacity = selectedOpacity,
           onToggleDrawer = { viewModel.toggleToolsDrawer() },
           onSelectTool = { viewModel.selectTool(it) },
           onSetMode = { viewModel.setEditorMode(it) },
           onStrokeColorChange = { viewModel.setStrokeColor(it) },
           onStrokeWidthChange = { viewModel.setStrokeWidth(it) },
           onFillColorChange = { viewModel.setFillColor(it) },
+          onLayerOpacityChange = { op ->
+            state.selectedLayerId?.let { viewModel.setLayerOpacity(it, op) }
+          },
           onOpenReferencePhoto = { viewModel.toggleReferencePhotoSheet(true) },
           modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth(),
         )
@@ -244,13 +259,29 @@ fun MotoStudioScreen(
       onSelectLayer = { viewModel.selectLayer(it) },
       onToggleVisible = { viewModel.toggleLayerVisibility(it) },
       onToggleLock = { viewModel.toggleLayerLock(it) },
+      onSetLayerOpacity = { id, op -> viewModel.setLayerOpacity(id, op) },
       onDeleteLayer = { viewModel.deleteLayer(it) },
       onAddLayer = { viewModel.addEmptyVectorLayer() },
+      onSelectSwitchVariant = { gId, vId -> viewModel.selectSwitchVariant(gId, vId) },
+      onSetSwitchOpacity = { gId, op -> viewModel.setSwitchGroupOpacity(gId, op) },
+      onToggleSwitchVisible = { gId -> viewModel.toggleSwitchGroupVisibility(gId) },
+      onToggleSwitchLock = { gId -> viewModel.toggleSwitchGroupLock(gId) },
+      onDeleteSwitchGroup = { gId -> viewModel.deleteSwitchGroup(gId) },
+      onAddSwitchGroup = { name -> viewModel.addCustomSwitchGroup(name) },
+      onAddSwitchVariant = { gId, name -> viewModel.addCustomSwitchVariant(gId, name) },
+      onRenameSwitchVariant = { gId, vId, name -> viewModel.renameSwitchVariant(gId, vId, name) },
+      onDeleteSwitchVariant = { gId, vId -> viewModel.deleteSwitchVariant(gId, vId) },
+      onAddShapeToSwitchVariant = { gId -> viewModel.addShapeToActiveVariant(gId) },
+      onEditSwitchVectors = { gId -> viewModel.selectSwitchShapeForEditing(gId) },
       onToggleRefVisible = { viewModel.toggleReferencePhotoVisible() },
       onClearRefPhoto = { viewModel.clearReferencePhoto() },
       onOpenRefPhoto = {
         viewModel.toggleSwitchLayerSheet(false)
         viewModel.toggleReferencePhotoSheet(true)
+      },
+      onExportZip = {
+        val shareIntent = viewModel.exportProjectZipIntent()
+        context.startActivity(android.content.Intent.createChooser(shareIntent, "Export MOTO 1 Project ZIP"))
       },
     )
   }

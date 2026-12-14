@@ -5,6 +5,7 @@ import com.moto1.rig.model.BonePose
 import com.moto1.rig.model.Keyframe
 import com.moto1.rig.model.PointMode
 import com.moto1.rig.model.ResolvedBone
+import com.moto1.rig.model.SwitchLayerGroup
 import com.moto1.rig.model.Vec2
 import com.moto1.rig.model.VectorPoint
 import com.moto1.rig.model.VectorShapeLayer
@@ -311,6 +312,32 @@ object VectorMath {
           offset = p1.offset.lerp(p2.offset, t),
           angleDeltaDeg = p1.angleDeltaDeg + angleDiff * t,
         )
+    }
+    return result
+  }
+
+  /**
+   * Resolves active switch variant IDs at [timeMs] using step interpolation
+   * (holds the most recent keyframed variant at or before [timeMs]).
+   */
+  fun resolveSwitchVariantIds(
+    switchGroups: List<SwitchLayerGroup>,
+    keyframes: List<Keyframe>,
+    timeMs: Int,
+  ): Map<String, String> {
+    val sorted = keyframes.sortedBy { it.timeMs }
+    val result = mutableMapOf<String, String>()
+    for (group in switchGroups) {
+      var activeId = group.activeVariantId
+      for (kf in sorted) {
+        if (kf.timeMs <= timeMs) {
+          val vId = kf.switchStates[group.id]
+          if (vId != null && group.variants.any { it.id == vId }) {
+            activeId = vId
+          }
+        }
+      }
+      result[group.id] = activeId
     }
     return result
   }

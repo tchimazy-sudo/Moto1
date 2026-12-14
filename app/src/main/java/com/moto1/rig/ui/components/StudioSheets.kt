@@ -1,36 +1,43 @@
 package com.moto1.rig.ui.components
 
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Face
 import androidx.compose.material.icons.filled.FolderOpen
+import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockOpen
+import androidx.compose.material.icons.filled.PhotoLibrary
+import androidx.compose.material.icons.filled.RecordVoiceOver
+import androidx.compose.material.icons.filled.RemoveRedEye
 import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
-import androidx.compose.foundation.Image
-import androidx.compose.foundation.layout.height
-import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -44,8 +51,6 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.ui.layout.ContentScale
-import kotlin.math.roundToInt
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -55,6 +60,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -70,7 +76,16 @@ import com.example.ui.theme.StudioTealMuted
 import com.example.ui.theme.StudioText
 import com.example.ui.theme.StudioYellow
 import com.moto1.rig.model.RigProject
+import com.moto1.rig.model.SwitchKind
+import com.moto1.rig.model.SwitchLayerGroup
 import com.moto1.rig.viewmodel.RigUiState
+import kotlin.math.roundToInt
+
+private sealed class SwitchPromptMode {
+  data object NewGroup : SwitchPromptMode()
+  data class NewVariant(val groupId: String, val groupName: String) : SwitchPromptMode()
+  data class RenameVariant(val groupId: String, val variantId: String, val currentName: String) : SwitchPromptMode()
+}
 
 @Composable
 fun SwitchLayerDialog(
@@ -79,12 +94,27 @@ fun SwitchLayerDialog(
   onSelectLayer: (String) -> Unit,
   onToggleVisible: (String) -> Unit,
   onToggleLock: (String) -> Unit,
+  onSetLayerOpacity: (String, Float) -> Unit,
   onDeleteLayer: (String) -> Unit,
   onAddLayer: () -> Unit,
+  onSelectSwitchVariant: (String, String) -> Unit,
+  onSetSwitchOpacity: (String, Float) -> Unit,
+  onToggleSwitchVisible: (String) -> Unit,
+  onToggleSwitchLock: (String) -> Unit,
+  onDeleteSwitchGroup: (String) -> Unit,
+  onAddSwitchGroup: (String) -> Unit,
+  onAddSwitchVariant: (String, String) -> Unit,
+  onRenameSwitchVariant: (String, String, String) -> Unit,
+  onDeleteSwitchVariant: (String, String) -> Unit,
+  onAddShapeToSwitchVariant: (String) -> Unit,
+  onEditSwitchVectors: (String) -> Unit,
   onToggleRefVisible: () -> Unit,
   onClearRefPhoto: () -> Unit,
   onOpenRefPhoto: () -> Unit,
+  onExportZip: () -> Unit,
 ) {
+  var promptMode by remember { mutableStateOf<SwitchPromptMode?>(null) }
+
   Dialog(onDismissRequest = onDismiss) {
     Column(
       modifier =
@@ -100,32 +130,88 @@ fun SwitchLayerDialog(
         verticalAlignment = Alignment.CenterVertically,
       ) {
         Text("Switch Layer", color = StudioText, fontSize = 15.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-        IconButton(onClick = onAddLayer, modifier = Modifier.size(34.dp).testTag("layer_add_button")) {
+        Box(
+          modifier =
+            Modifier
+              .clip(RoundedCornerShape(7.dp))
+              .background(StudioElevated)
+              .border(1.dp, StudioBorder, RoundedCornerShape(7.dp))
+              .clickable { promptMode = SwitchPromptMode.NewGroup }
+              .padding(horizontal = 8.dp, vertical = 4.dp)
+              .testTag("switch_add_group_button"),
+        ) {
+          Text("+ Switch", color = StudioYellow, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+        }
+        Spacer(Modifier.width(4.dp))
+        IconButton(onClick = onAddLayer, modifier = Modifier.size(32.dp).testTag("layer_add_button")) {
           Icon(Icons.Filled.Add, contentDescription = "Add Layer", tint = StudioTeal)
         }
-        IconButton(onClick = onDismiss, modifier = Modifier.size(34.dp).testTag("layer_close_button")) {
+        IconButton(onClick = onDismiss, modifier = Modifier.size(32.dp).testTag("layer_close_button")) {
           Icon(Icons.Filled.Close, contentDescription = "Close", tint = StudioMuted)
         }
       }
 
       HorizontalDivider(color = StudioBorder, modifier = Modifier.padding(vertical = 6.dp))
 
-      if (state.project.layers.isEmpty()) {
-        Text(
-          "No vector layers yet. Draw with Pen or tap +.",
-          color = StudioMuted,
-          fontSize = 12.sp,
-          modifier = Modifier.padding(vertical = 18.dp),
-        )
-      } else {
-        LazyColumn(
-          modifier = Modifier.fillMaxWidth().heightIn(max = 280.dp),
-          verticalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
+      LazyColumn(
+        modifier = Modifier.fillMaxWidth().heightIn(max = 390.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+      ) {
+        if (state.project.switchGroups.isNotEmpty()) {
+          item {
+            Text(
+              "Expression Switch Layers (keyframed @ ${state.currentTimeMs}ms)",
+              color = StudioTeal,
+              fontSize = 11.sp,
+              fontWeight = FontWeight.SemiBold,
+            )
+          }
+
+          items(state.project.switchGroups, key = { it.id }) { group ->
+            SwitchGroupCard(
+              group = group,
+              activeVariantId = state.liveSwitchStates[group.id] ?: group.activeVariantId,
+              isSelected = state.selectedSwitchGroupId == group.id,
+              onSelectVariant = { vId -> onSelectSwitchVariant(group.id, vId) },
+              onOpacityChange = { op -> onSetSwitchOpacity(group.id, op) },
+              onToggleVisible = { onToggleSwitchVisible(group.id) },
+              onToggleLock = { onToggleSwitchLock(group.id) },
+              onDeleteGroup = { onDeleteSwitchGroup(group.id) },
+              onEditVectors = { onEditSwitchVectors(group.id) },
+              onNewVariant = { promptMode = SwitchPromptMode.NewVariant(group.id, group.name) },
+              onAddShape = { onAddShapeToSwitchVariant(group.id) },
+              onRenameActiveVariant = { vId, vName ->
+                promptMode = SwitchPromptMode.RenameVariant(group.id, vId, vName)
+              },
+              onDeleteActiveVariant = { vId -> onDeleteSwitchVariant(group.id, vId) },
+            )
+          }
+        }
+
+        item {
+          HorizontalDivider(color = StudioBorder, modifier = Modifier.padding(vertical = 2.dp))
+          Text(
+            "Vector Layers (${state.project.layers.size})",
+            color = StudioMuted,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.SemiBold,
+          )
+        }
+
+        if (state.project.layers.isEmpty()) {
+          item {
+            Text(
+              "No vector layers yet. Draw with Pen or tap +.",
+              color = StudioMuted,
+              fontSize = 12.sp,
+              modifier = Modifier.padding(vertical = 10.dp),
+            )
+          }
+        } else {
           items(state.project.layers.reversed(), key = { it.id }) { layer ->
             val selected = layer.id == state.selectedLayerId
             val boundCount = layer.points.count { it.boundBoneId != null }
-            Row(
+            Column(
               modifier =
                 Modifier
                   .fillMaxWidth()
@@ -135,110 +221,407 @@ fun SwitchLayerDialog(
                   .clickable { onSelectLayer(layer.id) }
                   .padding(horizontal = 10.dp, vertical = 7.dp)
                   .testTag("layer_item_${layer.id}"),
-              verticalAlignment = Alignment.CenterVertically,
             ) {
-              Box(
-                modifier =
-                  Modifier
-                    .size(18.dp)
-                    .clip(CircleShape)
-                    .background(layer.fillColorArgb?.let { Color(it) } ?: Color.Transparent)
-                    .border(2.dp, Color(layer.strokeColorArgb), CircleShape),
-              )
-              Spacer(Modifier.width(8.dp))
-              Column(modifier = Modifier.weight(1f)) {
-                Text(
-                  text = layer.name,
-                  color = if (layer.isVisible) StudioText else StudioMuted,
-                  fontSize = 13.sp,
-                  fontWeight = FontWeight.SemiBold,
+              Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                  modifier =
+                    Modifier
+                      .size(18.dp)
+                      .clip(CircleShape)
+                      .background(layer.fillColorArgb?.let { Color(it).copy(alpha = layer.opacity) } ?: Color.Transparent)
+                      .border(2.dp, Color(layer.strokeColorArgb), CircleShape),
+                )
+                Spacer(Modifier.width(8.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                  Text(
+                    text = layer.name,
+                    color = if (layer.isVisible) StudioText else StudioMuted,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                  )
+                  Text(
+                    text = "${layer.points.size} pts • $boundCount bound • ${(layer.opacity * 100).roundToInt()}%",
+                    color = StudioMuted,
+                    fontSize = 10.sp,
+                  )
+                }
+
+                IconButton(
+                  onClick = { onToggleVisible(layer.id) },
+                  modifier = Modifier.size(30.dp).testTag("layer_vis_${layer.id}"),
+                ) {
+                  Icon(
+                    if (layer.isVisible) Icons.Filled.Visibility else Icons.Filled.VisibilityOff,
+                    contentDescription = "Hide/Show Layer",
+                    tint = if (layer.isVisible) StudioText else StudioMuted,
+                    modifier = Modifier.size(16.dp),
+                  )
+                }
+
+                IconButton(
+                  onClick = { onToggleLock(layer.id) },
+                  modifier = Modifier.size(30.dp).testTag("layer_lock_${layer.id}"),
+                ) {
+                  Icon(
+                    if (layer.isLocked) Icons.Filled.Lock else Icons.Filled.LockOpen,
+                    contentDescription = "Lock/Unlock Layer",
+                    tint = if (layer.isLocked) StudioYellow else StudioMuted,
+                    modifier = Modifier.size(16.dp),
+                  )
+                }
+
+                IconButton(
+                  onClick = { onDeleteLayer(layer.id) },
+                  modifier = Modifier.size(30.dp).testTag("layer_delete_${layer.id}"),
+                ) {
+                  Icon(
+                    Icons.Filled.DeleteOutline,
+                    contentDescription = "Delete Layer",
+                    tint = StudioRed,
+                    modifier = Modifier.size(16.dp),
+                  )
+                }
+              }
+
+              Row(
+                modifier = Modifier.fillMaxWidth().padding(top = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+              ) {
+                Text("Opacity", color = StudioMuted, fontSize = 10.sp, modifier = Modifier.width(42.dp))
+                Slider(
+                  value = layer.opacity,
+                  onValueChange = { onSetLayerOpacity(layer.id, it) },
+                  valueRange = 0f..1f,
+                  colors =
+                    SliderDefaults.colors(
+                      thumbColor = StudioTeal,
+                      activeTrackColor = StudioTeal,
+                      inactiveTrackColor = StudioPanel,
+                    ),
+                  modifier = Modifier.weight(1f).height(22.dp).testTag("layer_opacity_${layer.id}"),
                 )
                 Text(
-                  text = "${layer.points.size} pts • $boundCount bound",
+                  "${(layer.opacity * 100).roundToInt()}%",
+                  color = StudioText,
+                  fontSize = 10.sp,
+                  fontWeight = FontWeight.SemiBold,
+                  modifier = Modifier.width(34.dp).padding(start = 4.dp),
+                )
+              }
+            }
+          }
+        }
+
+        if (state.referencePhotoBitmap != null) {
+          item {
+            HorizontalDivider(color = StudioBorder, modifier = Modifier.padding(vertical = 2.dp))
+            Row(
+              modifier =
+                Modifier
+                  .fillMaxWidth()
+                  .clip(RoundedCornerShape(9.dp))
+                  .background(StudioElevated)
+                  .border(1.dp, StudioBorder, RoundedCornerShape(9.dp))
+                  .clickable(onClick = onOpenRefPhoto)
+                  .padding(horizontal = 10.dp, vertical = 7.dp)
+                  .testTag("layer_ref_photo_row"),
+              verticalAlignment = Alignment.CenterVertically,
+            ) {
+              Icon(Icons.Filled.PhotoLibrary, contentDescription = null, tint = StudioTeal, modifier = Modifier.size(18.dp))
+              Spacer(Modifier.width(8.dp))
+              Column(modifier = Modifier.weight(1f)) {
+                Text("Reference Photo", color = StudioText, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                Text(
+                  "Opacity ${(state.project.referencePhotoOpacity * 100).roundToInt()}% • Scale ${String.format("%.2fx", state.project.referencePhotoScale)}",
                   color = StudioMuted,
                   fontSize = 10.sp,
                 )
               }
-
-              IconButton(
-                onClick = { onToggleVisible(layer.id) },
-                modifier = Modifier.size(32.dp).testTag("layer_vis_${layer.id}"),
-              ) {
+              IconButton(onClick = onToggleRefVisible, modifier = Modifier.size(30.dp).testTag("layer_ref_vis_button")) {
                 Icon(
-                  if (layer.isVisible) Icons.Filled.Visibility else Icons.Filled.VisibilityOff,
-                  contentDescription = "Hide/Show Layer",
-                  tint = if (layer.isVisible) StudioText else StudioMuted,
-                  modifier = Modifier.size(17.dp),
+                  if (state.project.referencePhotoVisible) Icons.Filled.Visibility else Icons.Filled.VisibilityOff,
+                  contentDescription = "Toggle Reference Photo",
+                  tint = if (state.project.referencePhotoVisible) StudioText else StudioMuted,
+                  modifier = Modifier.size(16.dp),
                 )
               }
-
-              IconButton(
-                onClick = { onToggleLock(layer.id) },
-                modifier = Modifier.size(32.dp).testTag("layer_lock_${layer.id}"),
-              ) {
-                Icon(
-                  if (layer.isLocked) Icons.Filled.Lock else Icons.Filled.LockOpen,
-                  contentDescription = "Lock/Unlock Layer",
-                  tint = if (layer.isLocked) StudioYellow else StudioMuted,
-                  modifier = Modifier.size(17.dp),
-                )
-              }
-
-              IconButton(
-                onClick = { onDeleteLayer(layer.id) },
-                modifier = Modifier.size(32.dp).testTag("layer_delete_${layer.id}"),
-              ) {
-                Icon(
-                  Icons.Filled.DeleteOutline,
-                  contentDescription = "Delete Layer",
-                  tint = StudioRed,
-                  modifier = Modifier.size(17.dp),
-                )
+              IconButton(onClick = onClearRefPhoto, modifier = Modifier.size(30.dp).testTag("layer_ref_delete_button")) {
+                Icon(Icons.Filled.DeleteOutline, contentDescription = "Remove Reference Photo", tint = StudioRed, modifier = Modifier.size(16.dp))
               }
             }
           }
         }
       }
 
-      if (state.referencePhotoBitmap != null) {
-        HorizontalDivider(color = StudioBorder, modifier = Modifier.padding(vertical = 8.dp))
-        Row(
+      HorizontalDivider(color = StudioBorder, modifier = Modifier.padding(top = 8.dp, bottom = 6.dp))
+      OutlinedButton(
+        onClick = onExportZip,
+        modifier = Modifier.fillMaxWidth().testTag("switch_export_zip_button"),
+      ) {
+        Icon(Icons.Filled.Share, contentDescription = null, tint = StudioYellow, modifier = Modifier.size(15.dp))
+        Spacer(Modifier.width(6.dp))
+        Text("Export Updated Rig ZIP (Layers, Opacity, Eyes & Mouth)", color = StudioYellow, fontSize = 11.sp)
+      }
+    }
+  }
+
+  val activePrompt = promptMode
+  if (activePrompt != null) {
+    val initialText =
+      when (activePrompt) {
+        is SwitchPromptMode.NewGroup -> "Brows"
+        is SwitchPromptMode.NewVariant -> "Custom"
+        is SwitchPromptMode.RenameVariant -> activePrompt.currentName
+      }
+    val title =
+      when (activePrompt) {
+        is SwitchPromptMode.NewGroup -> "New Switch Group"
+        is SwitchPromptMode.NewVariant -> "New ${activePrompt.groupName} State"
+        is SwitchPromptMode.RenameVariant -> "Rename Switch State"
+      }
+    SwitchTextPromptDialog(
+      title = title,
+      initialText = initialText,
+      onDismiss = { promptMode = null },
+      onConfirm = { value ->
+        when (activePrompt) {
+          is SwitchPromptMode.NewGroup -> onAddSwitchGroup(value)
+          is SwitchPromptMode.NewVariant -> onAddSwitchVariant(activePrompt.groupId, value)
+          is SwitchPromptMode.RenameVariant -> onRenameSwitchVariant(activePrompt.groupId, activePrompt.variantId, value)
+        }
+        promptMode = null
+      },
+    )
+  }
+}
+
+@Composable
+private fun SwitchGroupCard(
+  group: SwitchLayerGroup,
+  activeVariantId: String,
+  isSelected: Boolean,
+  onSelectVariant: (String) -> Unit,
+  onOpacityChange: (Float) -> Unit,
+  onToggleVisible: () -> Unit,
+  onToggleLock: () -> Unit,
+  onDeleteGroup: () -> Unit,
+  onEditVectors: () -> Unit,
+  onNewVariant: () -> Unit,
+  onAddShape: () -> Unit,
+  onRenameActiveVariant: (String, String) -> Unit,
+  onDeleteActiveVariant: (String) -> Unit,
+) {
+  val activeVariant = group.variants.find { it.id == activeVariantId } ?: group.variants.firstOrNull()
+  val icon =
+    when (group.kind) {
+      SwitchKind.EYES -> Icons.Filled.RemoveRedEye
+      SwitchKind.MOUTH -> Icons.Filled.RecordVoiceOver
+      SwitchKind.CUSTOM -> Icons.Filled.Face
+    }
+
+  Column(
+    modifier =
+      Modifier
+        .fillMaxWidth()
+        .clip(RoundedCornerShape(10.dp))
+        .background(if (isSelected) StudioTealMuted.copy(alpha = 0.7f) else StudioElevated)
+        .border(1.dp, if (isSelected) StudioTeal else StudioBorder, RoundedCornerShape(10.dp))
+        .padding(10.dp)
+        .testTag("switch_group_${group.id}"),
+    verticalArrangement = Arrangement.spacedBy(6.dp),
+  ) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+      Icon(icon, contentDescription = null, tint = StudioTeal, modifier = Modifier.size(18.dp))
+      Spacer(Modifier.width(7.dp))
+      Column(modifier = Modifier.weight(1f)) {
+        Text(
+          text = "${group.name} (${activeVariant?.name ?: "-"})",
+          color = if (group.isVisible) StudioText else StudioMuted,
+          fontSize = 13.sp,
+          fontWeight = FontWeight.Bold,
+        )
+        Text(
+          text = "${group.variants.size} states • ${activeVariant?.shapes?.size ?: 0} shapes • ${(group.opacity * 100).roundToInt()}%",
+          color = StudioMuted,
+          fontSize = 10.sp,
+        )
+      }
+
+      IconButton(onClick = onToggleVisible, modifier = Modifier.size(28.dp).testTag("switch_vis_${group.id}")) {
+        Icon(
+          if (group.isVisible) Icons.Filled.Visibility else Icons.Filled.VisibilityOff,
+          contentDescription = "Hide/Show Switch Layer",
+          tint = if (group.isVisible) StudioText else StudioMuted,
+          modifier = Modifier.size(16.dp),
+        )
+      }
+      IconButton(onClick = onToggleLock, modifier = Modifier.size(28.dp).testTag("switch_lock_${group.id}")) {
+        Icon(
+          if (group.isLocked) Icons.Filled.Lock else Icons.Filled.LockOpen,
+          contentDescription = "Lock/Unlock Switch Layer",
+          tint = if (group.isLocked) StudioYellow else StudioMuted,
+          modifier = Modifier.size(16.dp),
+        )
+      }
+      IconButton(onClick = onDeleteGroup, modifier = Modifier.size(28.dp).testTag("switch_delete_${group.id}")) {
+        Icon(Icons.Filled.DeleteOutline, contentDescription = "Delete Switch Layer", tint = StudioRed, modifier = Modifier.size(16.dp))
+      }
+    }
+
+    // Group Opacity slider
+    Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+      Text("Opacity", color = StudioMuted, fontSize = 10.sp, modifier = Modifier.width(42.dp))
+      Slider(
+        value = group.opacity,
+        onValueChange = onOpacityChange,
+        valueRange = 0f..1f,
+        colors =
+          SliderDefaults.colors(
+            thumbColor = StudioYellow,
+            activeTrackColor = StudioYellow,
+            inactiveTrackColor = StudioPanel,
+          ),
+        modifier = Modifier.weight(1f).height(22.dp).testTag("switch_opacity_${group.id}"),
+      )
+      Text(
+        "${(group.opacity * 100).roundToInt()}%",
+        color = StudioText,
+        fontSize = 10.sp,
+        fontWeight = FontWeight.SemiBold,
+        modifier = Modifier.width(34.dp).padding(start = 4.dp),
+      )
+    }
+
+    // Variant Switch Chips
+    Row(
+      modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+      horizontalArrangement = Arrangement.spacedBy(5.dp),
+    ) {
+      group.variants.forEach { variant ->
+        val active = variant.id == activeVariant?.id
+        Box(
           modifier =
             Modifier
-              .fillMaxWidth()
-              .clip(RoundedCornerShape(9.dp))
-              .background(StudioElevated)
-              .border(1.dp, StudioBorder, RoundedCornerShape(9.dp))
-              .clickable(onClick = onOpenRefPhoto)
-              .padding(horizontal = 10.dp, vertical = 7.dp)
-              .testTag("layer_ref_photo_row"),
-          verticalAlignment = Alignment.CenterVertically,
+              .clip(RoundedCornerShape(7.dp))
+              .background(if (active) StudioTealMuted else StudioPanel)
+              .border(1.dp, if (active) StudioTeal else StudioBorder, RoundedCornerShape(7.dp))
+              .clickable { onSelectVariant(variant.id) }
+              .padding(horizontal = 9.dp, vertical = 5.dp)
+              .testTag("switch_variant_${variant.id}"),
         ) {
-          Icon(Icons.Filled.PhotoLibrary, contentDescription = null, tint = StudioTeal, modifier = Modifier.size(18.dp))
-          Spacer(Modifier.width(8.dp))
-          Column(modifier = Modifier.weight(1f)) {
-            Text("Reference Photo", color = StudioText, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-            Text(
-              "Opacity ${(state.project.referencePhotoOpacity * 100).roundToInt()}% • Scale ${String.format("%.2fx", state.project.referencePhotoScale)}",
-              color = StudioMuted,
-              fontSize = 10.sp,
-            )
-          }
-          IconButton(onClick = onToggleRefVisible, modifier = Modifier.size(32.dp).testTag("layer_ref_vis_button")) {
-            Icon(
-              if (state.project.referencePhotoVisible) Icons.Filled.Visibility else Icons.Filled.VisibilityOff,
-              contentDescription = "Toggle Reference Photo",
-              tint = if (state.project.referencePhotoVisible) StudioText else StudioMuted,
-              modifier = Modifier.size(17.dp),
-            )
-          }
-          IconButton(onClick = onClearRefPhoto, modifier = Modifier.size(32.dp).testTag("layer_ref_delete_button")) {
-            Icon(Icons.Filled.DeleteOutline, contentDescription = "Remove Reference Photo", tint = StudioRed, modifier = Modifier.size(17.dp))
-          }
+          Text(
+            text = variant.name,
+            color = if (active) StudioTeal else StudioText,
+            fontSize = 11.sp,
+            fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+          )
+        }
+      }
+    }
+
+    // Customization Actions
+    Row(
+      modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+      horizontalArrangement = Arrangement.spacedBy(6.dp),
+      verticalAlignment = Alignment.CenterVertically,
+    ) {
+      SmallSwitchActionChip(
+        label = "Edit Vectors",
+        tint = StudioYellow,
+        tag = "switch_edit_vectors_${group.id}",
+        onClick = onEditVectors,
+      )
+      SmallSwitchActionChip(
+        label = "+ Variant",
+        tint = StudioTeal,
+        tag = "switch_add_variant_${group.id}",
+        onClick = onNewVariant,
+      )
+      SmallSwitchActionChip(
+        label = "+ Shape",
+        tint = StudioText,
+        tag = "switch_add_shape_${group.id}",
+        onClick = onAddShape,
+      )
+      if (activeVariant != null) {
+        SmallSwitchActionChip(
+          label = "Rename",
+          tint = StudioMuted,
+          tag = "switch_rename_variant_${group.id}",
+          onClick = { onRenameActiveVariant(activeVariant.id, activeVariant.name) },
+        )
+        if (group.variants.size > 1) {
+          SmallSwitchActionChip(
+            label = "Delete State",
+            tint = StudioRed,
+            tag = "switch_delete_variant_${group.id}",
+            onClick = { onDeleteActiveVariant(activeVariant.id) },
+          )
         }
       }
     }
   }
+}
+
+@Composable
+private fun SmallSwitchActionChip(
+  label: String,
+  tint: Color,
+  tag: String,
+  onClick: () -> Unit,
+) {
+  Box(
+    modifier =
+      Modifier
+        .clip(RoundedCornerShape(6.dp))
+        .background(StudioPanel)
+        .border(1.dp, StudioBorder, RoundedCornerShape(6.dp))
+        .clickable(onClick = onClick)
+        .padding(horizontal = 8.dp, vertical = 4.dp)
+        .testTag(tag),
+  ) {
+    Text(label, color = tint, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
+  }
+}
+
+@Composable
+private fun SwitchTextPromptDialog(
+  title: String,
+  initialText: String,
+  onDismiss: () -> Unit,
+  onConfirm: (String) -> Unit,
+) {
+  var text by remember(initialText) { mutableStateOf(initialText) }
+  AlertDialog(
+    onDismissRequest = onDismiss,
+    containerColor = StudioPanel,
+    title = { Text(title, color = StudioText, fontSize = 15.sp, fontWeight = FontWeight.Bold) },
+    text = {
+      OutlinedTextField(
+        value = text,
+        onValueChange = { text = it },
+        singleLine = true,
+        colors =
+          OutlinedTextFieldDefaults.colors(
+            focusedTextColor = StudioText,
+            unfocusedTextColor = StudioText,
+            focusedBorderColor = StudioTeal,
+            unfocusedBorderColor = StudioBorder,
+          ),
+        modifier = Modifier.fillMaxWidth().testTag("switch_prompt_input"),
+      )
+    },
+    confirmButton = {
+      TextButton(onClick = { onConfirm(text) }, modifier = Modifier.testTag("switch_prompt_confirm")) {
+        Text("Apply", color = StudioTeal, fontWeight = FontWeight.Bold)
+      }
+    },
+    dismissButton = {
+      TextButton(onClick = onDismiss) {
+        Text("Cancel", color = StudioMuted)
+      }
+    },
+  )
 }
 
 @Composable
@@ -466,7 +849,7 @@ fun ProjectManagerDialog(
               Spacer(Modifier.width(8.dp))
               Column(modifier = Modifier.weight(1f)) {
                 Text(proj.name, color = StudioText, fontSize = 13.sp, fontWeight = FontWeight.Medium)
-                Text("${proj.layers.size} layers • ${proj.bones.size} bones", color = StudioMuted, fontSize = 10.sp)
+                Text("${proj.layers.size} layers • ${proj.switchGroups.size} switches • ${proj.bones.size} bones", color = StudioMuted, fontSize = 10.sp)
               }
               IconButton(onClick = { onDeleteProject(proj.id) }, modifier = Modifier.size(30.dp)) {
                 Icon(Icons.Filled.DeleteOutline, contentDescription = "Delete Project", tint = StudioRed, modifier = Modifier.size(16.dp))

@@ -9,6 +9,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.moto1.rig.engine.ProjectSerializer
 import com.moto1.rig.engine.ReferencePhotoLoader
+import com.moto1.rig.engine.SwitchPresets
 import com.moto1.rig.engine.VectorMath
 import com.moto1.rig.model.ActiveTool
 import com.moto1.rig.model.Bone
@@ -19,6 +20,8 @@ import com.moto1.rig.model.PointMode
 import com.moto1.rig.model.ProjectSnapshot
 import com.moto1.rig.model.ResolvedBone
 import com.moto1.rig.model.RigProject
+import com.moto1.rig.model.SwitchLayerGroup
+import com.moto1.rig.model.SwitchVariant
 import com.moto1.rig.model.Vec2
 import com.moto1.rig.model.VectorPoint
 import com.moto1.rig.model.VectorShapeLayer
@@ -46,6 +49,7 @@ data class RigUiState(
   val editorMode: EditorMode = EditorMode.ANIMATE,
   val activeTool: ActiveTool = ActiveTool.SELECT,
   val selectedLayerId: String? = null,
+  val selectedSwitchGroupId: String? = null,
   val selectedPointId: String? = null,
   val selectedBoneId: String? = null,
   val activeDrawingLayerId: String? = null,
@@ -74,6 +78,7 @@ data class RigUiState(
   val canUndo: Boolean = false,
   val canRedo: Boolean = false,
   val liveBonePoses: Map<String, BonePose> = emptyMap(),
+  val liveSwitchStates: Map<String, String> = emptyMap(),
   val shapePreview: ShapePreview? = null,
   val statusMessage: String? = null,
   val savedProjects: List<RigProject> = emptyList(),
@@ -98,6 +103,7 @@ class RigViewModel(application: Application) : AndroidViewModel(application) {
       activeTool = ActiveTool.SELECT,
       selectedLayerId = project.layers.firstOrNull()?.id,
       selectedBoneId = project.bones.firstOrNull()?.id,
+      liveSwitchStates = project.switchGroups.associate { it.id to it.activeVariantId },
       savedProjects = ProjectSerializer.listSavedProjects(getApplication()),
     )
   }
@@ -136,11 +142,13 @@ class RigViewModel(application: Application) : AndroidViewModel(application) {
           strokeColorArgb = 0xFFE2E8F0,
           strokeWidth = 3f,
           fillColorArgb = 0xFFFFFFFF,
+          opacity = 1f,
           isVisible = true,
           isLocked = false,
         ),
         resolvedRest,
       )
+    val switchGroups = SwitchPresets.createDefaultEyesAndMouth(resolvedRest)
 
     return RigProject(
       id = VectorMath.newId(),
@@ -149,8 +157,9 @@ class RigViewModel(application: Application) : AndroidViewModel(application) {
       stageHeight = 480f,
       durationMs = 1000,
       layers = listOf(starterLayer),
+      switchGroups = switchGroups,
       bones = starterBones,
-      keyframes = listOf(Keyframe(timeMs = 0)),
+      keyframes = listOf(Keyframe(timeMs = 0, switchStates = switchGroups.associate { it.id to it.activeVariantId })),
     )
   }
 
@@ -161,9 +170,11 @@ class RigViewModel(application: Application) : AndroidViewModel(application) {
     val snap =
       ProjectSnapshot(
         layers = s.project.layers,
+        switchGroups = s.project.switchGroups,
         bones = s.project.bones,
         keyframes = s.project.keyframes,
         selectedLayerId = s.selectedLayerId,
+        selectedSwitchGroupId = s.selectedSwitchGroupId,
         selectedBoneId = s.selectedBoneId,
         selectedPointId = s.selectedPointId,
       )
@@ -179,9 +190,11 @@ class RigViewModel(application: Application) : AndroidViewModel(application) {
     redoStack.addLast(
       ProjectSnapshot(
         layers = s.project.layers,
+        switchGroups = s.project.switchGroups,
         bones = s.project.bones,
         keyframes = s.project.keyframes,
         selectedLayerId = s.selectedLayerId,
+        selectedSwitchGroupId = s.selectedSwitchGroupId,
         selectedBoneId = s.selectedBoneId,
         selectedPointId = s.selectedPointId,
       )
@@ -189,14 +202,22 @@ class RigViewModel(application: Application) : AndroidViewModel(application) {
     val prev = undoStack.removeLast()
     _uiState.update {
       it.copy(
-        project = it.project.copy(layers = prev.layers, bones = prev.bones, keyframes = prev.keyframes),
+        project =
+          it.project.copy(
+            layers = prev.layers,
+            switchGroups = prev.switchGroups,
+            bones = prev.bones,
+            keyframes = prev.keyframes,
+          ),
         selectedLayerId = prev.selectedLayerId,
+        selectedSwitchGroupId = prev.selectedSwitchGroupId,
         selectedBoneId = prev.selectedBoneId,
         selectedPointId = prev.selectedPointId,
         activeDrawingLayerId = null,
         canUndo = undoStack.isNotEmpty(),
         canRedo = redoStack.isNotEmpty(),
         liveBonePoses = VectorMath.interpolateBonePoses(prev.bones, prev.keyframes, it.currentTimeMs),
+        liveSwitchStates = VectorMath.resolveSwitchVariantIds(prev.switchGroups, prev.keyframes, it.currentTimeMs),
       )
     }
   }
@@ -207,9 +228,11 @@ class RigViewModel(application: Application) : AndroidViewModel(application) {
     undoStack.addLast(
       ProjectSnapshot(
         layers = s.project.layers,
+        switchGroups = s.project.switchGroups,
         bones = s.project.bones,
         keyframes = s.project.keyframes,
         selectedLayerId = s.selectedLayerId,
+        selectedSwitchGroupId = s.selectedSwitchGroupId,
         selectedBoneId = s.selectedBoneId,
         selectedPointId = s.selectedPointId,
       )
@@ -217,14 +240,22 @@ class RigViewModel(application: Application) : AndroidViewModel(application) {
     val next = redoStack.removeLast()
     _uiState.update {
       it.copy(
-        project = it.project.copy(layers = next.layers, bones = next.bones, keyframes = next.keyframes),
+        project =
+          it.project.copy(
+            layers = next.layers,
+            switchGroups = next.switchGroups,
+            bones = next.bones,
+            keyframes = next.keyframes,
+          ),
         selectedLayerId = next.selectedLayerId,
+        selectedSwitchGroupId = next.selectedSwitchGroupId,
         selectedBoneId = next.selectedBoneId,
         selectedPointId = next.selectedPointId,
         activeDrawingLayerId = null,
         canUndo = undoStack.isNotEmpty(),
         canRedo = redoStack.isNotEmpty(),
         liveBonePoses = VectorMath.interpolateBonePoses(next.bones, next.keyframes, it.currentTimeMs),
+        liveSwitchStates = VectorMath.resolveSwitchVariantIds(next.switchGroups, next.keyframes, it.currentTimeMs),
       )
     }
   }
@@ -334,15 +365,60 @@ class RigViewModel(application: Application) : AndroidViewModel(application) {
     }
   }
 
-  // --- STROKE / FILL STYLE ---
+  // --- UNIFIED LAYER HELPERS (VECTOR + SWITCH SHAPES) ---
+
+  private fun findLayerInProjectOrSwitches(s: RigUiState, layerId: String): VectorShapeLayer? {
+    s.project.layers.find { it.id == layerId }?.let { return it }
+    for (group in s.project.switchGroups) {
+      for (variant in group.variants) {
+        variant.shapes.find { it.id == layerId }?.let { return it }
+      }
+    }
+    return null
+  }
+
+  private fun updateLayerInProjectOrSwitches(
+    project: RigProject,
+    layerId: String,
+    transform: (VectorShapeLayer) -> VectorShapeLayer,
+  ): RigProject {
+    val updatedLayers =
+      project.layers.map { if (it.id == layerId) transform(it) else it }
+    val updatedGroups =
+      project.switchGroups.map { group ->
+        group.copy(
+          variants =
+            group.variants.map { variant ->
+              variant.copy(
+                shapes =
+                  variant.shapes.map { shape ->
+                    if (shape.id == layerId) transform(shape) else shape
+                  }
+              )
+            }
+        )
+      }
+    return project.copy(layers = updatedLayers, switchGroups = updatedGroups)
+  }
+
+  fun getSelectedLayer(): VectorShapeLayer? {
+    val s = _uiState.value
+    val id = s.selectedLayerId ?: return null
+    return findLayerInProjectOrSwitches(s, id)
+  }
+
+  // --- STROKE / FILL / OPACITY STYLE ---
 
   fun setStrokeColor(argb: Long) {
     val s = _uiState.value
     val selId = s.selectedLayerId
     if (selId != null) {
       pushUndoSnapshot()
-      val updated = s.project.layers.map { if (it.id == selId && !it.isLocked) it.copy(strokeColorArgb = argb) else it }
-      _uiState.update { it.copy(strokeColorArgb = argb, project = it.project.copy(layers = updated)) }
+      val updated =
+        updateLayerInProjectOrSwitches(s.project, selId) { layer ->
+          if (!layer.isLocked) layer.copy(strokeColorArgb = argb) else layer
+        }
+      _uiState.update { it.copy(strokeColorArgb = argb, project = updated) }
     } else {
       _uiState.update { it.copy(strokeColorArgb = argb) }
     }
@@ -353,8 +429,11 @@ class RigViewModel(application: Application) : AndroidViewModel(application) {
     val s = _uiState.value
     val selId = s.selectedLayerId
     if (selId != null) {
-      val updated = s.project.layers.map { if (it.id == selId && !it.isLocked) it.copy(strokeWidth = clamped) else it }
-      _uiState.update { it.copy(strokeWidth = clamped, project = it.project.copy(layers = updated)) }
+      val updated =
+        updateLayerInProjectOrSwitches(s.project, selId) { layer ->
+          if (!layer.isLocked) layer.copy(strokeWidth = clamped) else layer
+        }
+      _uiState.update { it.copy(strokeWidth = clamped, project = updated) }
     } else {
       _uiState.update { it.copy(strokeWidth = clamped) }
     }
@@ -365,11 +444,24 @@ class RigViewModel(application: Application) : AndroidViewModel(application) {
     val selId = s.selectedLayerId
     if (selId != null) {
       pushUndoSnapshot()
-      val updated = s.project.layers.map { if (it.id == selId && !it.isLocked) it.copy(fillColorArgb = argb) else it }
-      _uiState.update { it.copy(fillColorArgb = argb, project = it.project.copy(layers = updated)) }
+      val updated =
+        updateLayerInProjectOrSwitches(s.project, selId) { layer ->
+          if (!layer.isLocked) layer.copy(fillColorArgb = argb) else layer
+        }
+      _uiState.update { it.copy(fillColorArgb = argb, project = updated) }
     } else {
       _uiState.update { it.copy(fillColorArgb = argb) }
     }
+  }
+
+  fun setLayerOpacity(layerId: String, opacity: Float) {
+    val clamped = opacity.coerceIn(0f, 1f)
+    val s = _uiState.value
+    val updated =
+      updateLayerInProjectOrSwitches(s.project, layerId) { layer ->
+        layer.copy(opacity = clamped)
+      }
+    _uiState.update { it.copy(project = updated) }
   }
 
   // --- ZOOM & PAN ---
@@ -501,15 +593,14 @@ class RigViewModel(application: Application) : AndroidViewModel(application) {
     val restBones = VectorMath.resolveBones(s.project.bones)
     val posedBones = getCurrentResolvedBones()
 
-    val updatedLayers =
-      s.project.layers.map { layer ->
-        if (layer.id != layerId || layer.isLocked) layer
+    val updatedProject =
+      updateLayerInProjectOrSwitches(s.project, layerId) { layer ->
+        if (layer.isLocked) layer
         else {
           val updatedPts =
             layer.points.map { pt ->
               if (pt.id != pointId) pt
               else {
-                // Convert dragged posed position back into rest space if bound to a posed bone
                 val boundId = pt.boundBoneId
                 val posedBone = boundId?.let { posedBones[it] }
                 val restBone = boundId?.let { restBones[it] }
@@ -525,7 +616,7 @@ class RigViewModel(application: Application) : AndroidViewModel(application) {
           layer.copy(points = updatedPts)
         }
       }
-    _uiState.update { it.copy(project = it.project.copy(layers = updatedLayers)) }
+    _uiState.update { it.copy(project = updatedProject) }
   }
 
   fun moveBezierHandle(layerId: String, pointId: String, isHandleIn: Boolean, newHandleWorldPos: Vec2) {
@@ -533,9 +624,9 @@ class RigViewModel(application: Application) : AndroidViewModel(application) {
     val restBones = VectorMath.resolveBones(s.project.bones)
     val posedBones = getCurrentResolvedBones()
 
-    val updatedLayers =
-      s.project.layers.map { layer ->
-        if (layer.id != layerId || layer.isLocked) layer
+    val updatedProject =
+      updateLayerInProjectOrSwitches(s.project, layerId) { layer ->
+        if (layer.isLocked) layer
         else {
           val pts =
             layer.points.map { pt ->
@@ -570,12 +661,12 @@ class RigViewModel(application: Application) : AndroidViewModel(application) {
           layer.copy(points = pts)
         }
       }
-    _uiState.update { it.copy(project = it.project.copy(layers = updatedLayers)) }
+    _uiState.update { it.copy(project = updatedProject) }
   }
 
   fun togglePointSharpSmooth(layerId: String, pointId: String) {
     val s = _uiState.value
-    val layer = s.project.layers.find { it.id == layerId } ?: return
+    val layer = findLayerInProjectOrSwitches(s, layerId) ?: return
     if (layer.isLocked) return
     pushUndoSnapshot()
     val restBones = VectorMath.resolveBones(s.project.bones)
@@ -601,10 +692,10 @@ class RigViewModel(application: Application) : AndroidViewModel(application) {
       }
     val rebound = updatedPt.boundBoneId?.let { bId -> restBones[bId]?.let { VectorMath.computePointLocalBinding(updatedPt, it) } } ?: updatedPt
     val newPoints = layer.points.toMutableList().apply { set(idx, rebound) }
-    val newLayers = s.project.layers.map { if (it.id == layerId) it.copy(points = newPoints) else it }
+    val updatedProject = updateLayerInProjectOrSwitches(s.project, layerId) { it.copy(points = newPoints) }
     _uiState.update {
       it.copy(
-        project = it.project.copy(layers = newLayers),
+        project = updatedProject,
         selectedLayerId = layerId,
         selectedPointId = pointId,
         statusMessage = if (nextMode == PointMode.SMOOTH) "Point: Smooth Bezier" else "Point: Sharp Corner",
@@ -614,7 +705,7 @@ class RigViewModel(application: Application) : AndroidViewModel(application) {
 
   fun insertPointOnLineAt(layerId: String, stagePos: Vec2): Boolean {
     val s = _uiState.value
-    val layer = s.project.layers.find { it.id == layerId } ?: return false
+    val layer = findLayerInProjectOrSwitches(s, layerId) ?: return false
     if (layer.isLocked || layer.points.size < 2) return false
     val posedBones = getCurrentResolvedBones()
     val posedPts = VectorMath.evaluatePosedPoints(layer, posedBones)
@@ -628,10 +719,10 @@ class RigViewModel(application: Application) : AndroidViewModel(application) {
       newRestPts.map { pt ->
         if (pt.id == newPointId) VectorMath.bindPointToNearestBone(pt, restBones) else pt
       }
-    val updatedLayers = s.project.layers.map { if (it.id == layerId) it.copy(points = reboundPts) else it }
+    val updatedProject = updateLayerInProjectOrSwitches(s.project, layerId) { it.copy(points = reboundPts) }
     _uiState.update {
       it.copy(
-        project = it.project.copy(layers = updatedLayers),
+        project = updatedProject,
         selectedLayerId = layerId,
         selectedPointId = newPointId,
         statusMessage = "Point added on segment",
@@ -706,9 +797,9 @@ class RigViewModel(application: Application) : AndroidViewModel(application) {
   fun moveLayerBy(layerId: String, deltaStage: Vec2) {
     val s = _uiState.value
     val restBones = VectorMath.resolveBones(s.project.bones)
-    val updatedLayers =
-      s.project.layers.map { layer ->
-        if (layer.id != layerId || layer.isLocked) layer
+    val updatedProject =
+      updateLayerInProjectOrSwitches(s.project, layerId) { layer ->
+        if (layer.isLocked) layer
         else {
           val movedPts =
             layer.points.map { pt ->
@@ -719,7 +810,7 @@ class RigViewModel(application: Application) : AndroidViewModel(application) {
           layer.copy(points = movedPts)
         }
       }
-    _uiState.update { it.copy(project = it.project.copy(layers = updatedLayers)) }
+    _uiState.update { it.copy(project = updatedProject) }
   }
 
   // --- ERASER ---
@@ -729,7 +820,44 @@ class RigViewModel(application: Application) : AndroidViewModel(application) {
     val posedBones = getCurrentResolvedBones()
     val hitRadius = 22f / s.zoom
 
-    // Check points first on visible unlocked layers
+    // Check active switch variant shapes first (if visible and unlocked), then regular layers
+    for (group in s.project.switchGroups.reversed()) {
+      if (!group.isVisible || group.isLocked) continue
+      val activeVarId = s.liveSwitchStates[group.id] ?: group.activeVariantId
+      val variant = group.variants.find { it.id == activeVarId } ?: continue
+      for (shape in variant.shapes.reversed()) {
+        if (!shape.isVisible || shape.isLocked) continue
+        val posedPts = VectorMath.evaluatePosedPoints(shape, posedBones)
+        val hitIdx = posedPts.indexOfFirst { it.pos.distanceTo(stagePos) <= hitRadius }
+        if (hitIdx >= 0) {
+          pushUndoSnapshot()
+          val remaining = shape.points.toMutableList().apply { removeAt(hitIdx) }
+          val updatedGroups =
+            s.project.switchGroups.map { g ->
+              if (g.id != group.id) g
+              else g.copy(
+                variants = g.variants.map { v ->
+                  if (v.id != variant.id) v
+                  else v.copy(
+                    shapes =
+                      if (remaining.size < 2) v.shapes.filterNot { it.id == shape.id }
+                      else v.shapes.map { if (it.id == shape.id) it.copy(points = remaining) else it }
+                  )
+                }
+              )
+            }
+          _uiState.update {
+            it.copy(
+              project = it.project.copy(switchGroups = updatedGroups),
+              selectedPointId = null,
+            )
+          }
+          return
+        }
+      }
+    }
+
+    // Check points on visible unlocked layers
     for (layer in s.project.layers.reversed()) {
       if (!layer.isVisible || layer.isLocked) continue
       val posedPts = VectorMath.evaluatePosedPoints(layer, posedBones)
@@ -889,9 +1017,25 @@ class RigViewModel(application: Application) : AndroidViewModel(application) {
           VectorMath.bindLayerToNearestBones(layer, restBones)
         } else layer
       }
+    val updatedGroups =
+      s.project.switchGroups.map { group ->
+        group.copy(
+          variants =
+            group.variants.map { variant ->
+              variant.copy(
+                shapes =
+                  variant.shapes.map { shape ->
+                    if (targetId == null || shape.id == targetId) {
+                      VectorMath.bindLayerToNearestBones(shape, restBones)
+                    } else shape
+                  }
+              )
+            }
+        )
+      }
     _uiState.update {
       it.copy(
-        project = it.project.copy(layers = updatedLayers),
+        project = it.project.copy(layers = updatedLayers, switchGroups = updatedGroups),
         showMeshLinks = true,
         statusMessage = "Bound vector points to nearest bones",
       )
@@ -905,32 +1049,41 @@ class RigViewModel(application: Application) : AndroidViewModel(application) {
       s.project.bones
         .filterNot { it.id == boneId }
         .map { if (it.parentId == boneId) it.copy(parentId = null) else it }
-    val updatedLayers =
-      s.project.layers.map { layer ->
-        layer.copy(
-          points =
-            layer.points.map { pt ->
-              if (pt.boundBoneId == boneId) {
-                pt.copy(boundBoneId = null, localPosInBone = null, localHandleInBone = null, localHandleOutBone = null)
-              } else pt
-            }
-        )
+    fun unbind(layer: VectorShapeLayer): VectorShapeLayer =
+      layer.copy(
+        points =
+          layer.points.map { pt ->
+            if (pt.boundBoneId == boneId) {
+              pt.copy(boundBoneId = null, localPosInBone = null, localHandleInBone = null, localHandleOutBone = null)
+            } else pt
+          }
+      )
+    val updatedLayers = s.project.layers.map { unbind(it) }
+    val updatedGroups =
+      s.project.switchGroups.map { g ->
+        g.copy(variants = g.variants.map { v -> v.copy(shapes = v.shapes.map { unbind(it) }) })
       }
     _uiState.update {
       it.copy(
-        project = it.project.copy(bones = remainingBones, layers = updatedLayers),
+        project = it.project.copy(bones = remainingBones, layers = updatedLayers, switchGroups = updatedGroups),
         selectedBoneId = remainingBones.firstOrNull()?.id,
       )
     }
   }
 
-  // --- VECTOR LAYERS (SWITCH LAYER LIST) ---
+  // --- VECTOR LAYERS & SWITCH LAYERS (EYES / MOUTH / CUSTOM) ---
 
   fun selectLayer(layerId: String) {
-    val layer = _uiState.value.project.layers.find { it.id == layerId } ?: return
+    val s = _uiState.value
+    val layer = findLayerInProjectOrSwitches(s, layerId) ?: return
+    val owningGroup =
+      s.project.switchGroups.firstOrNull { g ->
+        g.variants.any { v -> v.shapes.any { it.id == layerId } }
+      }
     _uiState.update {
       it.copy(
         selectedLayerId = layerId,
+        selectedSwitchGroupId = owningGroup?.id,
         selectedPointId = null,
         strokeColorArgb = layer.strokeColorArgb,
         strokeWidth = layer.strokeWidth,
@@ -990,7 +1143,251 @@ class RigViewModel(application: Application) : AndroidViewModel(application) {
       it.copy(
         project = it.project.copy(layers = it.project.layers + newLayer),
         selectedLayerId = newLayer.id,
+        selectedSwitchGroupId = null,
         selectedPointId = null,
+      )
+    }
+  }
+
+  fun selectSwitchVariant(groupId: String, variantId: String) {
+    val s = _uiState.value
+    val group = s.project.switchGroups.find { it.id == groupId } ?: return
+    val variant = group.variants.find { it.id == variantId } ?: return
+    pushUndoSnapshot()
+
+    val updatedGroups =
+      s.project.switchGroups.map { g ->
+        if (g.id == groupId) g.copy(activeVariantId = variantId) else g
+      }
+    val nextLiveSwitch =
+      (s.liveSwitchStates.ifEmpty {
+        VectorMath.resolveSwitchVariantIds(s.project.switchGroups, s.project.keyframes, s.currentTimeMs)
+      }).toMutableMap().apply { put(groupId, variantId) }
+
+    val curPoses =
+      if (s.liveBonePoses.isNotEmpty()) s.liveBonePoses
+      else VectorMath.interpolateBonePoses(s.project.bones, s.project.keyframes, s.currentTimeMs)
+    val updatedKfs = upsertKeyframe(s.project.keyframes, s.currentTimeMs, curPoses, nextLiveSwitch)
+
+    _uiState.update {
+      it.copy(
+        project = it.project.copy(switchGroups = updatedGroups, keyframes = updatedKfs),
+        liveSwitchStates = nextLiveSwitch,
+        selectedSwitchGroupId = groupId,
+        statusMessage = "${group.name}: ${variant.name} (${s.currentTimeMs}ms)",
+      )
+    }
+  }
+
+  fun setSwitchGroupOpacity(groupId: String, opacity: Float) {
+    val clamped = opacity.coerceIn(0f, 1f)
+    _uiState.update { s ->
+      val updated =
+        s.project.switchGroups.map { g ->
+          if (g.id == groupId) g.copy(opacity = clamped) else g
+        }
+      s.copy(project = s.project.copy(switchGroups = updated))
+    }
+  }
+
+  fun toggleSwitchGroupVisibility(groupId: String) {
+    pushUndoSnapshot()
+    _uiState.update { s ->
+      val updated =
+        s.project.switchGroups.map { g ->
+          if (g.id == groupId) g.copy(isVisible = !g.isVisible) else g
+        }
+      s.copy(project = s.project.copy(switchGroups = updated))
+    }
+  }
+
+  fun toggleSwitchGroupLock(groupId: String) {
+    pushUndoSnapshot()
+    _uiState.update { s ->
+      val updated =
+        s.project.switchGroups.map { g ->
+          if (g.id == groupId) g.copy(isLocked = !g.isLocked) else g
+        }
+      s.copy(project = s.project.copy(switchGroups = updated))
+    }
+  }
+
+  fun deleteSwitchGroup(groupId: String) {
+    pushUndoSnapshot()
+    _uiState.update { s ->
+      val updated = s.project.switchGroups.filterNot { it.id == groupId }
+      s.copy(
+        project = s.project.copy(switchGroups = updated),
+        selectedSwitchGroupId = if (s.selectedSwitchGroupId == groupId) null else s.selectedSwitchGroupId,
+      )
+    }
+  }
+
+  fun addCustomSwitchGroup(name: String) {
+    val clean = name.trim().ifBlank { "Custom Switch" }
+    val s = _uiState.value
+    pushUndoSnapshot()
+    val restBones = VectorMath.resolveBones(s.project.bones)
+    val newGroup = SwitchPresets.createCustomSwitchGroup(clean, restBones)
+    _uiState.update {
+      it.copy(
+        project = it.project.copy(switchGroups = it.project.switchGroups + newGroup),
+        selectedSwitchGroupId = newGroup.id,
+        liveSwitchStates = it.liveSwitchStates + (newGroup.id to newGroup.activeVariantId),
+        statusMessage = "Added switch layer '$clean'",
+      )
+    }
+  }
+
+  fun addCustomSwitchVariant(groupId: String, name: String) {
+    val s = _uiState.value
+    val group = s.project.switchGroups.find { it.id == groupId } ?: return
+    val activeVarId = s.liveSwitchStates[groupId] ?: group.activeVariantId
+    val sourceVariant = group.variants.find { it.id == activeVarId } ?: group.variants.firstOrNull() ?: return
+    pushUndoSnapshot()
+
+    val cleanName = name.trim().ifBlank { "Custom ${group.variants.size + 1}" }
+    val clonedShapes =
+      sourceVariant.shapes.map { shape ->
+        shape.copy(
+          id = VectorMath.newId(),
+          points = shape.points.map { it.copy(id = VectorMath.newId()) },
+        )
+      }
+    val newVariant =
+      SwitchVariant(
+        id = VectorMath.newId(),
+        name = cleanName,
+        shapes = clonedShapes,
+      )
+    val updatedGroups =
+      s.project.switchGroups.map { g ->
+        if (g.id == groupId) g.copy(variants = g.variants + newVariant, activeVariantId = newVariant.id) else g
+      }
+    val nextSwitch = s.liveSwitchStates.toMutableMap().apply { put(groupId, newVariant.id) }
+    val curPoses =
+      if (s.liveBonePoses.isNotEmpty()) s.liveBonePoses
+      else VectorMath.interpolateBonePoses(s.project.bones, s.project.keyframes, s.currentTimeMs)
+    val updatedKfs = upsertKeyframe(s.project.keyframes, s.currentTimeMs, curPoses, nextSwitch)
+
+    _uiState.update {
+      it.copy(
+        project = it.project.copy(switchGroups = updatedGroups, keyframes = updatedKfs),
+        liveSwitchStates = nextSwitch,
+        selectedLayerId = clonedShapes.firstOrNull()?.id ?: it.selectedLayerId,
+        selectedSwitchGroupId = groupId,
+        statusMessage = "Created '${newVariant.name}' in ${group.name}",
+      )
+    }
+  }
+
+  fun renameSwitchVariant(groupId: String, variantId: String, newName: String) {
+    val clean = newName.trim().ifBlank { return }
+    pushUndoSnapshot()
+    _uiState.update { s ->
+      val updated =
+        s.project.switchGroups.map { g ->
+          if (g.id == groupId) {
+            g.copy(variants = g.variants.map { v -> if (v.id == variantId) v.copy(name = clean) else v })
+          } else g
+        }
+      s.copy(project = s.project.copy(switchGroups = updated))
+    }
+  }
+
+  fun deleteSwitchVariant(groupId: String, variantId: String) {
+    val s = _uiState.value
+    val group = s.project.switchGroups.find { it.id == groupId } ?: return
+    if (group.variants.size <= 1) {
+      _uiState.update { it.copy(statusMessage = "Keep at least 1 state") }
+      return
+    }
+    pushUndoSnapshot()
+    val remaining = group.variants.filterNot { it.id == variantId }
+    val fallbackId = remaining.first().id
+    val updatedGroups =
+      s.project.switchGroups.map { g ->
+        if (g.id == groupId) {
+          g.copy(
+            variants = remaining,
+            activeVariantId = if (g.activeVariantId == variantId) fallbackId else g.activeVariantId,
+          )
+        } else g
+      }
+    val nextLiveSwitch =
+      s.liveSwitchStates.toMutableMap().apply {
+        if (get(groupId) == variantId) put(groupId, fallbackId)
+      }
+    _uiState.update {
+      it.copy(
+        project = it.project.copy(switchGroups = updatedGroups),
+        liveSwitchStates = nextLiveSwitch,
+      )
+    }
+  }
+
+  fun addShapeToActiveVariant(groupId: String) {
+    val s = _uiState.value
+    val group = s.project.switchGroups.find { it.id == groupId } ?: return
+    val activeVarId = s.liveSwitchStates[groupId] ?: group.activeVariantId
+    pushUndoSnapshot()
+    val restBones = VectorMath.resolveBones(s.project.bones)
+    val defaultCenter =
+      when (group.kind) {
+        com.moto1.rig.model.SwitchKind.EYES -> Vec2(0f, -18f)
+        com.moto1.rig.model.SwitchKind.MOUTH -> Vec2(0f, 34f)
+        else -> Vec2.Zero
+      }
+    val newShape =
+      VectorMath.bindLayerToNearestBones(
+        VectorShapeLayer(
+          id = VectorMath.newId(),
+          name = "${group.name} Shape",
+          points = VectorMath.createSixPointOval(defaultCenter, 16f, 12f),
+          isClosed = true,
+          strokeColorArgb = s.strokeColorArgb,
+          strokeWidth = s.strokeWidth,
+          fillColorArgb = s.fillColorArgb,
+        ),
+        restBones,
+      )
+    val updatedGroups =
+      s.project.switchGroups.map { g ->
+        if (g.id == groupId) {
+          g.copy(variants = g.variants.map { v -> if (v.id == activeVarId) v.copy(shapes = v.shapes + newShape) else v })
+        } else g
+      }
+    _uiState.update {
+      it.copy(
+        project = it.project.copy(switchGroups = updatedGroups),
+        selectedLayerId = newShape.id,
+        selectedSwitchGroupId = groupId,
+        editorMode = EditorMode.DRAW,
+        activeTool = ActiveTool.SELECT,
+        isSwitchLayerOpen = false,
+        statusMessage = "Edit ${group.name} points on canvas",
+      )
+    }
+  }
+
+  fun selectSwitchShapeForEditing(groupId: String, shapeId: String? = null) {
+    val s = _uiState.value
+    val group = s.project.switchGroups.find { it.id == groupId } ?: return
+    val activeVarId = s.liveSwitchStates[groupId] ?: group.activeVariantId
+    val variant = group.variants.find { it.id == activeVarId } ?: return
+    val targetShape = (shapeId?.let { id -> variant.shapes.find { it.id == id } } ?: variant.shapes.firstOrNull()) ?: return
+    _uiState.update {
+      it.copy(
+        selectedLayerId = targetShape.id,
+        selectedSwitchGroupId = groupId,
+        selectedPointId = null,
+        strokeColorArgb = targetShape.strokeColorArgb,
+        strokeWidth = targetShape.strokeWidth,
+        fillColorArgb = targetShape.fillColorArgb,
+        editorMode = EditorMode.DRAW,
+        activeTool = ActiveTool.SELECT,
+        isSwitchLayerOpen = false,
+        statusMessage = "Editing ${group.name}: ${variant.name}",
       )
     }
   }
@@ -1007,7 +1404,7 @@ class RigViewModel(application: Application) : AndroidViewModel(application) {
       return
     }
     if (s.selectedLayerId != null && s.selectedPointId != null) {
-      val layer = s.project.layers.find { it.id == s.selectedLayerId } ?: return
+      val layer = findLayerInProjectOrSwitches(s, s.selectedLayerId) ?: return
       val posed = VectorMath.evaluatePosedPoints(layer, getCurrentResolvedBones())
       val pt = posed.find { it.id == s.selectedPointId } ?: return
       pushUndoSnapshot()
@@ -1028,7 +1425,8 @@ class RigViewModel(application: Application) : AndroidViewModel(application) {
     val s = _uiState.value
     val clamped = timeMs.coerceIn(0, s.project.durationMs)
     val poses = VectorMath.interpolateBonePoses(s.project.bones, s.project.keyframes, clamped)
-    _uiState.update { it.copy(currentTimeMs = clamped, liveBonePoses = poses) }
+    val switchStates = VectorMath.resolveSwitchVariantIds(s.project.switchGroups, s.project.keyframes, clamped)
+    _uiState.update { it.copy(currentTimeMs = clamped, liveBonePoses = poses, liveSwitchStates = switchStates) }
   }
 
   fun addKeyframeAtCurrentTime() {
@@ -1037,7 +1435,10 @@ class RigViewModel(application: Application) : AndroidViewModel(application) {
     val poses =
       if (s.liveBonePoses.isNotEmpty()) s.liveBonePoses
       else VectorMath.interpolateBonePoses(s.project.bones, s.project.keyframes, s.currentTimeMs)
-    val updatedKfs = upsertKeyframe(s.project.keyframes, s.currentTimeMs, poses)
+    val switchStates =
+      if (s.liveSwitchStates.isNotEmpty()) s.liveSwitchStates
+      else VectorMath.resolveSwitchVariantIds(s.project.switchGroups, s.project.keyframes, s.currentTimeMs)
+    val updatedKfs = upsertKeyframe(s.project.keyframes, s.currentTimeMs, poses, switchStates)
     _uiState.update {
       it.copy(
         project = it.project.copy(keyframes = updatedKfs),
@@ -1057,10 +1458,12 @@ class RigViewModel(application: Application) : AndroidViewModel(application) {
     pushUndoSnapshot()
     val remaining = s.project.keyframes.filterNot { abs(it.timeMs - s.currentTimeMs) <= 20 }
     val poses = VectorMath.interpolateBonePoses(s.project.bones, remaining, s.currentTimeMs)
+    val switchStates = VectorMath.resolveSwitchVariantIds(s.project.switchGroups, remaining, s.currentTimeMs)
     _uiState.update {
       it.copy(
         project = it.project.copy(keyframes = remaining.ifEmpty { listOf(Keyframe(0)) }),
         liveBonePoses = poses,
+        liveSwitchStates = switchStates,
       )
     }
   }
@@ -1069,10 +1472,13 @@ class RigViewModel(application: Application) : AndroidViewModel(application) {
     kfs: List<Keyframe>,
     timeMs: Int,
     poses: Map<String, BonePose>,
+    switchStates: Map<String, String>? = null,
   ): List<Keyframe> {
     val mutable = kfs.toMutableList()
     val idx = mutable.indexOfFirst { it.timeMs == timeMs }
-    val kf = Keyframe(timeMs = timeMs, bonePoses = poses)
+    val resolvedSwitches =
+      switchStates ?: (if (idx >= 0) mutable[idx].switchStates else _uiState.value.liveSwitchStates)
+    val kf = Keyframe(timeMs = timeMs, bonePoses = poses, switchStates = resolvedSwitches)
     if (idx >= 0) mutable[idx] = kf else mutable.add(kf)
     return mutable.sortedBy { it.timeMs }
   }
@@ -1184,11 +1590,13 @@ class RigViewModel(application: Application) : AndroidViewModel(application) {
       it.copy(
         project = project,
         selectedLayerId = project.layers.firstOrNull()?.id,
+        selectedSwitchGroupId = null,
         selectedBoneId = project.bones.firstOrNull()?.id,
         selectedPointId = null,
         activeDrawingLayerId = null,
         currentTimeMs = 0,
         liveBonePoses = emptyMap(),
+        liveSwitchStates = project.switchGroups.associate { g -> g.id to g.activeVariantId },
         canUndo = false,
         canRedo = false,
         isProjectSheetOpen = false,
@@ -1207,11 +1615,13 @@ class RigViewModel(application: Application) : AndroidViewModel(application) {
       it.copy(
         project = project,
         selectedLayerId = project.layers.firstOrNull()?.id,
+        selectedSwitchGroupId = null,
         selectedBoneId = project.bones.firstOrNull()?.id,
         selectedPointId = null,
         activeDrawingLayerId = null,
         currentTimeMs = 0,
         liveBonePoses = VectorMath.interpolateBonePoses(project.bones, project.keyframes, 0),
+        liveSwitchStates = VectorMath.resolveSwitchVariantIds(project.switchGroups, project.keyframes, 0),
         canUndo = false,
         canRedo = false,
         isProjectSheetOpen = false,

@@ -243,12 +243,14 @@ private val StudioSwatches =
 @Composable
 fun ToolsDrawerOverlay(
   state: RigUiState,
+  selectedLayerOpacity: Float,
   onToggleDrawer: () -> Unit,
   onSelectTool: (ActiveTool) -> Unit,
   onSetMode: (EditorMode) -> Unit,
   onStrokeColorChange: (Long) -> Unit,
   onStrokeWidthChange: (Float) -> Unit,
   onFillColorChange: (Long?) -> Unit,
+  onLayerOpacityChange: (Float) -> Unit,
   onOpenReferencePhoto: () -> Unit,
   modifier: Modifier = Modifier,
 ) {
@@ -432,6 +434,33 @@ fun ToolsDrawerOverlay(
                   .testTag("fill_swatch_$argb"),
             )
           }
+        }
+
+        // Layer Opacity Slider (0% - 100%)
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          Text("Alpha", color = StudioMuted, fontSize = 11.sp, modifier = Modifier.width(44.dp))
+          Slider(
+            value = selectedLayerOpacity,
+            onValueChange = onLayerOpacityChange,
+            valueRange = 0f..1f,
+            colors =
+              SliderDefaults.colors(
+                thumbColor = StudioYellow,
+                activeTrackColor = StudioYellow,
+                inactiveTrackColor = StudioElevated,
+              ),
+            modifier = Modifier.weight(1f).height(26.dp).testTag("drawer_opacity_slider"),
+          )
+          Text(
+            text = "${(selectedLayerOpacity * 100).roundToInt()}%",
+            color = StudioText,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.SemiBold,
+            modifier = Modifier.width(38.dp).padding(start = 6.dp),
+          )
         }
       }
     }

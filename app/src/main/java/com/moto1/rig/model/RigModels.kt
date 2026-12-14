@@ -59,9 +59,33 @@ data class VectorShapeLayer(
   val strokeColorArgb: Long = 0xFFCBD5E1,
   val strokeWidth: Float = 3f,
   val fillColorArgb: Long? = 0xFFFFFFFF,
+  val opacity: Float = 1f,
   val isVisible: Boolean = true,
   val isLocked: Boolean = false,
   val zDepth: Float = 0f,
+)
+
+enum class SwitchKind {
+  EYES,
+  MOUTH,
+  CUSTOM,
+}
+
+data class SwitchVariant(
+  val id: String,
+  val name: String,
+  val shapes: List<VectorShapeLayer>,
+)
+
+data class SwitchLayerGroup(
+  val id: String,
+  val name: String,
+  val kind: SwitchKind = SwitchKind.CUSTOM,
+  val variants: List<SwitchVariant>,
+  val activeVariantId: String,
+  val isVisible: Boolean = true,
+  val isLocked: Boolean = false,
+  val opacity: Float = 1f,
 )
 
 data class Bone(
@@ -90,6 +114,7 @@ data class BonePose(
 data class Keyframe(
   val timeMs: Int,
   val bonePoses: Map<String, BonePose> = emptyMap(),
+  val switchStates: Map<String, String> = emptyMap(),
 )
 
 enum class EditorMode {
@@ -116,6 +141,7 @@ data class RigProject(
   val stageHeight: Float = 480f,
   val durationMs: Int = 1000,
   val layers: List<VectorShapeLayer> = emptyList(),
+  val switchGroups: List<SwitchLayerGroup> = emptyList(),
   val bones: List<Bone> = emptyList(),
   val keyframes: List<Keyframe> = listOf(Keyframe(timeMs = 0)),
   val referencePhotoPath: String? = null,
@@ -126,9 +152,11 @@ data class RigProject(
 
 data class ProjectSnapshot(
   val layers: List<VectorShapeLayer>,
+  val switchGroups: List<SwitchLayerGroup>,
   val bones: List<Bone>,
   val keyframes: List<Keyframe>,
   val selectedLayerId: String?,
+  val selectedSwitchGroupId: String?,
   val selectedBoneId: String?,
   val selectedPointId: String?,
 )

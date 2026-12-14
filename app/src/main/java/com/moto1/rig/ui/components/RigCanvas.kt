@@ -72,6 +72,39 @@ private enum class DragTarget {
   PAN_CANVAS,
 }
 
+private data class RenderableShape(
+  val layer: com.moto1.rig.model.VectorShapeLayer,
+  val effectiveOpacity: Float,
+  val isEffectivelyLocked: Boolean,
+)
+
+private fun collectRenderableShapes(s: RigUiState): List<RenderableShape> {
+  val list = mutableListOf<RenderableShape>()
+  s.project.layers.forEach { layer ->
+    if (layer.isVisible) {
+      list.add(RenderableShape(layer, layer.opacity.coerceIn(0f, 1f), layer.isLocked))
+    }
+  }
+  s.project.switchGroups.forEach { group ->
+    if (group.isVisible) {
+      val activeVarId = s.liveSwitchStates[group.id] ?: group.activeVariantId
+      val variant = group.variants.find { it.id == activeVarId } ?: group.variants.firstOrNull()
+      variant?.shapes?.forEach { shape ->
+        if (shape.isVisible) {
+          list.add(
+            RenderableShape(
+              layer = shape,
+              effectiveOpacity = (shape.opacity * group.opacity).coerceIn(0f, 1f),
+              isEffectivelyLocked = group.isLocked || shape.isLocked,
+            )
+          )
+        }
+      }
+    }
+  }
+  return list
+}
+
 @Composable
 fun RigCanvas(
   state: RigUiState,
@@ -161,11 +194,14 @@ fun RigCanvas(
                 }
               }
 
+              val renderables = collectRenderableShapes(s)
+
               // 1. Check Bezier handles on selected point / selected layer (if in DRAW or SELECT)
               val allowVectorHit = s.activeTool != ActiveTool.BONE && s.activeTool != ActiveTool.ERASER
               if (allowVectorHit && (s.editorMode == EditorMode.DRAW || s.activeTool == ActiveTool.SELECT || s.activeTool == ActiveTool.PEN)) {
-                val activeLayer = s.project.layers.find { it.id == s.selectedLayerId && it.isVisible && !it.isLocked }
-                if (activeLayer != null) {
+                val activeRenderable = renderables.find { it.layer.id == s.selectedLayerId && !it.isEffectivelyLocked }
+                if (activeRenderable != null) {
+                  val activeLayer = activeRenderable.layer
                   val posedPts = VectorMath.evaluatePosedPoints(activeLayer, currentResolvedBones)
                   val handleCandidates =
                     if (s.selectedPointId != null) {
@@ -197,8 +233,9 @@ fun RigCanvas(
               if (dragTarget == DragTarget.NONE && allowVectorHit &&
                 (s.editorMode == EditorMode.DRAW || s.activeTool == ActiveTool.SELECT || s.activeTool == ActiveTool.PEN)
               ) {
-                outer@ for (layer in s.project.layers.reversed()) {
-                  if (!layer.isVisible || layer.isLocked) continue
+                outer@ for (item in renderables.reversed()) {
+                  if (item.isEffectivelyLocked) continue
+                  val layer = item.layer
                   val posedPts = VectorMath.evaluatePosedPoints(layer, currentResolvedBones)
                   for (pt in posedPts) {
                     val ptScr = toScreen(pt.pos)
@@ -392,17 +429,17 @@ fun RigCanvas(
                     if (isDoubleTap && s.selectedLayerId != null && onInsertPointOnSegment(s.selectedLayerId, downStage)) {
                       lastTapTimeMs = 0L
                     } else {
-                      // Try selecting a layer if tapped near its outline or inside its bounds
-                      val hitLayer =
-                        s.project.layers.reversed().firstOrNull { layer ->
-                          if (!layer.isVisible) return@firstOrNull false
+                      // Try selecting a layer or switch shape if tapped near its outline or inside its bounds
+                      val hitItem =
+                        renderables.reversed().firstOrNull { item ->
+                          val layer = item.layer
                           val posedPts = VectorMath.evaluatePosedPoints(layer, currentResolvedBones)
                           val segHit = VectorMath.findClosestSegment(posedPts, layer.isClosed, downStage)
                           if (segHit != null && segHit.third * s.zoom <= hitRadiusScreenPx) true
                           else isPointInBoundingBox(downStage, posedPts)
                         }
-                      if (hitLayer != null) {
-                        onSelectLayer(hitLayer.id)
+                      if (hitItem != null) {
+                        onSelectLayer(hitItem.layer.id)
                       }
                       lastTapTimeMs = downTime
                       lastTapScreenPos = downScreen
@@ -475,9 +512,12 @@ fun RigCanvas(
         strokeWidth = 1.2.dp.toPx(),
       )
 
-      // 4. Render Vector Layers
-      state.project.layers.forEachIndexed { idx, layer ->
-        if (!layer.isVisible || layer.points.isEmpty()) return@forEachIndexed
+      // 4. Render Vector Layers & Active Switch Layer Shapes (with Opacity)
+      val renderables = collectRenderableShapes(state)
+      renderables.forEachIndexed { idx, item ->
+        val layer = item.layer
+        val alpha = item.effectiveOpacity
+        if (layer.points.isEmpty() || alpha <= 0.005f) return@forEachIndexed
         val depthShift = if (state.is3dDepthPreview) Vec2(idx * 10f, -idx * 8f) else Vec2.Zero
         val posedPts = VectorMath.evaluatePosedPoints(layer, posedBones).map { it.copy(pos = it.pos + depthShift) }
 
@@ -485,12 +525,14 @@ fun RigCanvas(
           val path = buildCubicVectorPath(posedPts, layer.isClosed) { stgToScr(it) }
           layer.fillColorArgb?.let { fillArgb ->
             if (layer.isClosed) {
-              drawPath(path = path, color = Color(fillArgb))
+              val c = Color(fillArgb)
+              drawPath(path = path, color = c.copy(alpha = c.alpha * alpha))
             }
           }
+          val sc = Color(layer.strokeColorArgb)
           drawPath(
             path = path,
-            color = Color(layer.strokeColorArgb),
+            color = sc.copy(alpha = sc.alpha * alpha),
             style =
               Stroke(
                 width = (layer.strokeWidth * zoom).coerceAtLeast(1.5f),
