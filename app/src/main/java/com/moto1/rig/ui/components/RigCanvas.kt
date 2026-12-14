@@ -130,6 +130,7 @@ fun RigCanvas(
   onMoveReferencePhotoBy: (Vec2) -> Unit,
   onSetReferencePhotoScale: (Float) -> Unit,
   onSetReferencePhotoRotation: (Float) -> Unit,
+  onPickEyedropperAt: (Vec2) -> Unit,
   onPanBy: (Vec2) -> Unit,
   onZoomBy: (Float) -> Unit,
   modifier: Modifier = Modifier,
@@ -175,6 +176,12 @@ fun RigCanvas(
               fun toScreen(stg: Vec2): Offset = Offset(center.x + stg.x * s.zoom, center.y + stg.y * s.zoom)
 
               val downStage = toStage(downScreen)
+              if (s.isEyedropperActive) {
+                firstDown.consume()
+                onPickEyedropperAt(downStage)
+                return@awaitEachGesture
+              }
+
               val isDoubleTap =
                 (downTime - lastTapTimeMs) < 340L &&
                   hypot(downScreen.x - lastTapScreenPos.x, downScreen.y - lastTapScreenPos.y) < doubleTapSlopPx
@@ -742,6 +749,7 @@ fun RigCanvas(
     // Subtle floating mode/tool hint pill in top-left of canvas
     val toolLabel =
       when {
+        state.isEyedropperActive -> "Eyedropper: Tap anywhere on canvas or photo to pick color"
         state.activeDrawingLayerId != null -> "Tap points • Tap 1st dot to close • ✓ finish"
         state.isReferencePhotoSelected && state.activeTool == ActiveTool.SELECT -> "Ref Photo: Drag move • Pinch/corners scale • Top dot rotate"
         state.activeTool == ActiveTool.PEN -> "Pen: Tap points • 2xTap line/point"

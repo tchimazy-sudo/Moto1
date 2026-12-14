@@ -23,7 +23,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.filled.KeyboardArrowRight
@@ -225,21 +224,6 @@ private fun DpadArrowButton(
   }
 }
 
-private val StudioSwatches =
-  listOf(
-    0xFFFFFFFF,
-    0xFFD0D5DD,
-    0xFF1E293B,
-    0xFFEF4444,
-    0xFFF97316,
-    0xFFFACC15,
-    0xFF22C55E,
-    0xFF00BFA5,
-    0xFF3B82F6,
-    0xFFA855F7,
-    0xFFEC4899,
-  )
-
 @Composable
 fun ToolsDrawerOverlay(
   state: RigUiState,
@@ -247,9 +231,7 @@ fun ToolsDrawerOverlay(
   onToggleDrawer: () -> Unit,
   onSelectTool: (ActiveTool) -> Unit,
   onSetMode: (EditorMode) -> Unit,
-  onStrokeColorChange: (Long) -> Unit,
   onStrokeWidthChange: (Float) -> Unit,
-  onFillColorChange: (Long?) -> Unit,
   onLayerOpacityChange: (Float) -> Unit,
   onOpenReferencePhoto: () -> Unit,
   modifier: Modifier = Modifier,
@@ -345,28 +327,6 @@ fun ToolsDrawerOverlay(
           }
         }
 
-        // Stroke Color
-        Row(
-          modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-          verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-          Text("Stroke", color = StudioMuted, fontSize = 11.sp, modifier = Modifier.width(44.dp))
-          StudioSwatches.forEach { argb ->
-            val selected = state.strokeColorArgb == argb
-            Box(
-              modifier =
-                Modifier
-                  .size(22.dp)
-                  .clip(CircleShape)
-                  .background(Color(argb))
-                  .border(if (selected) 2.5.dp else 1.dp, if (selected) StudioTeal else StudioBorder, CircleShape)
-                  .clickable { onStrokeColorChange(argb) }
-                  .testTag("stroke_swatch_$argb"),
-            )
-          }
-        }
-
         // Stroke Width Slider (1 - 20)
         Row(
           modifier = Modifier.fillMaxWidth(),
@@ -393,47 +353,6 @@ fun ToolsDrawerOverlay(
             fontWeight = FontWeight.SemiBold,
             modifier = Modifier.width(36.dp).padding(start = 6.dp),
           )
-        }
-
-        // Fill Color + No Fill
-        Row(
-          modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-          verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-          Text("Fill", color = StudioMuted, fontSize = 11.sp, modifier = Modifier.width(44.dp))
-          val noFillSelected = state.fillColorArgb == null
-          Box(
-            modifier =
-              Modifier
-                .height(22.dp)
-                .clip(RoundedCornerShape(6.dp))
-                .background(if (noFillSelected) StudioTealMuted else StudioElevated)
-                .border(1.dp, if (noFillSelected) StudioTeal else StudioBorder, RoundedCornerShape(6.dp))
-                .clickable { onFillColorChange(null) }
-                .padding(horizontal = 7.dp)
-                .testTag("fill_no_fill_button"),
-            contentAlignment = Alignment.Center,
-          ) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-              Icon(Icons.Filled.Block, contentDescription = "No Fill", tint = if (noFillSelected) StudioTeal else StudioMuted, modifier = Modifier.size(12.dp))
-              Text("No Fill", color = if (noFillSelected) StudioTeal else StudioText, fontSize = 10.sp)
-            }
-          }
-
-          StudioSwatches.forEach { argb ->
-            val selected = state.fillColorArgb == argb
-            Box(
-              modifier =
-                Modifier
-                  .size(22.dp)
-                  .clip(CircleShape)
-                  .background(Color(argb))
-                  .border(if (selected) 2.5.dp else 1.dp, if (selected) StudioYellow else StudioBorder, CircleShape)
-                  .clickable { onFillColorChange(argb) }
-                  .testTag("fill_swatch_$argb"),
-            )
-          }
         }
 
         // Layer Opacity Slider (0% - 100%)

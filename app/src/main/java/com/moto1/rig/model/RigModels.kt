@@ -122,6 +122,11 @@ enum class EditorMode {
   ANIMATE,
 }
 
+enum class ColorTarget {
+  STROKE,
+  FILL,
+}
+
 enum class ActiveTool {
   SELECT,
   PEN,

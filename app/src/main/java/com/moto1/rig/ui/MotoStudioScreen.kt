@@ -38,6 +38,7 @@ import com.example.ui.theme.StudioTeal
 import com.moto1.rig.model.ActiveTool
 import com.moto1.rig.model.EditorMode
 import com.moto1.rig.ui.components.BottomTimeline
+import com.moto1.rig.ui.components.ColorPickerDialog
 import com.moto1.rig.ui.components.ContextToolBar
 import com.moto1.rig.ui.components.LeftToolRail
 import com.moto1.rig.ui.components.Mp4RenderProgressDialog
@@ -78,13 +79,17 @@ fun MotoStudioScreen(
 
   BackHandler(
     enabled =
-      state.isToolsDrawerOpen ||
+      state.isColorPickerOpen ||
+        state.isEyedropperActive ||
+        state.isToolsDrawerOpen ||
         state.isSwitchLayerOpen ||
         state.isProjectSheetOpen ||
         state.isRenameDialogOpen ||
         state.isReferencePhotoSheetOpen,
   ) {
     when {
+      state.isColorPickerOpen -> viewModel.openColorPicker(false)
+      state.isEyedropperActive -> viewModel.cancelEyedropper()
       state.isRenameDialogOpen -> viewModel.toggleRenameDialog(false)
       state.isReferencePhotoSheetOpen -> viewModel.toggleReferencePhotoSheet(false)
       state.isSwitchLayerOpen -> viewModel.toggleSwitchLayerSheet(false)
@@ -127,6 +132,8 @@ fun MotoStudioScreen(
     ContextToolBar(
       state = state,
       onSelectTool = { viewModel.selectTool(it) },
+      onOpenColorPicker = { viewModel.openColorPicker(true) },
+      onToggleColorTarget = { viewModel.toggleColorTarget() },
       onToggleSnap = { viewModel.toggleSnapToGrid() },
       onBindToBones = { viewModel.bindSelectedToNearestBones() },
       onOpenReferencePhoto = { viewModel.toggleReferencePhotoSheet(true) },
@@ -174,6 +181,7 @@ fun MotoStudioScreen(
           onMoveReferencePhotoBy = { viewModel.moveReferencePhotoBy(it) },
           onSetReferencePhotoScale = { viewModel.setReferencePhotoScale(it) },
           onSetReferencePhotoRotation = { viewModel.setReferencePhotoRotation(it) },
+          onPickEyedropperAt = { viewModel.pickColorFromStage(it) },
           onPanBy = { viewModel.panBy(it) },
           onZoomBy = { viewModel.zoomBy(it) },
           modifier = Modifier.fillMaxSize(),
@@ -217,9 +225,7 @@ fun MotoStudioScreen(
           onToggleDrawer = { viewModel.toggleToolsDrawer() },
           onSelectTool = { viewModel.selectTool(it) },
           onSetMode = { viewModel.setEditorMode(it) },
-          onStrokeColorChange = { viewModel.setStrokeColor(it) },
           onStrokeWidthChange = { viewModel.setStrokeWidth(it) },
-          onFillColorChange = { viewModel.setFillColor(it) },
           onLayerOpacityChange = { op ->
             state.selectedLayerId?.let { viewModel.setLayerOpacity(it, op) }
           },
@@ -342,6 +348,22 @@ fun MotoStudioScreen(
       currentName = state.project.name,
       onDismiss = { viewModel.toggleRenameDialog(false) },
       onConfirm = { viewModel.renameProject(it) },
+    )
+  }
+
+  if (state.isColorPickerOpen) {
+    ColorPickerDialog(
+      activeTarget = state.activeColorTarget,
+      strokeColorArgb = state.strokeColorArgb,
+      fillColorArgb = state.fillColorArgb,
+      recentColors = state.recentColors,
+      onSelectTarget = { viewModel.setColorTarget(it) },
+      onActivateEyedropper = { viewModel.activateEyedropper() },
+      onApplyColor = { argb ->
+        viewModel.applyActiveColor(argb, recordRecent = true)
+        viewModel.openColorPicker(false)
+      },
+      onDismiss = { viewModel.openColorPicker(false) },
     )
   }
 

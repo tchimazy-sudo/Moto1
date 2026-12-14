@@ -4,6 +4,7 @@ import android.app.Application
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.core.content.FileProvider
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -15,6 +16,7 @@ import com.moto1.rig.engine.VectorMath
 import com.moto1.rig.model.ActiveTool
 import com.moto1.rig.model.Bone
 import com.moto1.rig.model.BonePose
+import com.moto1.rig.model.ColorTarget
 import com.moto1.rig.model.EditorMode
 import com.moto1.rig.model.Keyframe
 import com.moto1.rig.model.PointMode
@@ -27,6 +29,7 @@ import com.moto1.rig.model.Vec2
 import com.moto1.rig.model.VectorPoint
 import com.moto1.rig.model.VectorShapeLayer
 import kotlin.math.abs
+import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -57,6 +60,10 @@ data class RigUiState(
   val strokeColorArgb: Long = 0xFFD0D5DD,
   val strokeWidth: Float = 3f,
   val fillColorArgb: Long? = 0xFFFFFFFF,
+  val activeColorTarget: ColorTarget = ColorTarget.STROKE,
+  val isColorPickerOpen: Boolean = false,
+  val isEyedropperActive: Boolean = false,
+  val recentColors: List<Long> = listOf(0xFFFFFFFF, 0xFF00BFA5, 0xFFFACC15, 0xFF3B82F6, 0xFFEF4444, 0xFF1E293B),
   val showGrid: Boolean = true,
   val snapToGrid: Boolean = false,
   val showBones: Boolean = true,
@@ -413,7 +420,127 @@ class RigViewModel(application: Application) : AndroidViewModel(application) {
     return findLayerInProjectOrSwitches(s, id)
   }
 
-  // --- STROKE / FILL / OPACITY STYLE ---
+  // --- STROKE / FILL / OPACITY / COLOR PICKER / EYEDROPPER ---
+
+  fun toggleColorTarget() {
+    _uiState.update {
+      val next = if (it.activeColorTarget == ColorTarget.STROKE) ColorTarget.FILL else ColorTarget.STROKE
+      it.copy(
+        activeColorTarget = next,
+        statusMessage = if (next == ColorTarget.STROKE) "Color target: Stroke" else "Color target: Fill",
+      )
+    }
+  }
+
+  fun setColorTarget(target: ColorTarget) {
+    _uiState.update { it.copy(activeColorTarget = target) }
+  }
+
+  fun openColorPicker(open: Boolean = true) {
+    _uiState.update {
+      it.copy(
+        isColorPickerOpen = open,
+        isEyedropperActive = if (open) false else it.isEyedropperActive,
+      )
+    }
+  }
+
+  fun activateEyedropper() {
+    _uiState.update {
+      it.copy(
+        isColorPickerOpen = false,
+        isEyedropperActive = true,
+        statusMessage = "Eyedropper: Tap canvas or photo to sample",
+      )
+    }
+  }
+
+  fun cancelEyedropper() {
+    _uiState.update { it.copy(isEyedropperActive = false) }
+  }
+
+  private fun prependRecentColor(existing: List<Long>, argb: Long): List<Long> {
+    return (listOf(argb) + existing.filterNot { it == argb }).take(10)
+  }
+
+  fun applyActiveColor(argb: Long?, recordRecent: Boolean = true) {
+    val s = _uiState.value
+    when (s.activeColorTarget) {
+      ColorTarget.STROKE -> {
+        val next = argb ?: 0xFFFFFFFF
+        setStrokeColor(next)
+        if (recordRecent) {
+          _uiState.update { it.copy(recentColors = prependRecentColor(it.recentColors, next)) }
+        }
+      }
+      ColorTarget.FILL -> {
+        setFillColor(argb)
+        if (argb != null && recordRecent) {
+          _uiState.update { it.copy(recentColors = prependRecentColor(it.recentColors, argb)) }
+        }
+      }
+    }
+  }
+
+  fun pickColorFromStage(stagePos: Vec2) {
+    val s = _uiState.value
+    val posedBones = getCurrentResolvedBones()
+    var sampledColor: Long? = null
+
+    val allVisibleShapes = mutableListOf<VectorShapeLayer>()
+    s.project.layers.filter { it.isVisible }.forEach { allVisibleShapes.add(it) }
+    s.project.switchGroups.filter { it.isVisible }.forEach { group ->
+      val activeVarId = s.liveSwitchStates[group.id] ?: group.activeVariantId
+      val variant = group.variants.find { it.id == activeVarId } ?: group.variants.firstOrNull()
+      variant?.shapes?.filter { it.isVisible }?.forEach { allVisibleShapes.add(it) }
+    }
+
+    for (layer in allVisibleShapes.reversed()) {
+      val posedPts = VectorMath.evaluatePosedPoints(layer, posedBones)
+      if (posedPts.size >= 2) {
+        val segHit = VectorMath.findClosestSegment(posedPts, layer.isClosed, stagePos)
+        if (segHit != null && segHit.third <= (layer.strokeWidth * 0.6f + 10f / s.zoom)) {
+          sampledColor = layer.strokeColorArgb
+          break
+        }
+        val minX = posedPts.minOf { it.pos.x }
+        val maxX = posedPts.maxOf { it.pos.x }
+        val minY = posedPts.minOf { it.pos.y }
+        val maxY = posedPts.maxOf { it.pos.y }
+        if (layer.isClosed && layer.fillColorArgb != null && stagePos.x in minX..maxX && stagePos.y in minY..maxY) {
+          sampledColor = layer.fillColorArgb
+          break
+        }
+      }
+    }
+
+    if (sampledColor == null && s.referencePhotoBitmap != null && s.project.referencePhotoVisible) {
+      val refImg = s.referencePhotoBitmap
+      val fitScale = min(s.project.stageWidth / refImg.width.toFloat(), s.project.stageHeight / refImg.height.toFloat())
+      val totalScale = fitScale * s.project.referencePhotoScale
+      if (totalScale > 0.001f) {
+        val local = (stagePos - s.project.referencePhotoOffset).rotateDeg(-s.project.referencePhotoRotationDeg)
+        val px = (local.x / totalScale + refImg.width * 0.5f).roundToInt()
+        val py = (local.y / totalScale + refImg.height * 0.5f).roundToInt()
+        if (px in 0 until refImg.width && py in 0 until refImg.height) {
+          val pixelInt = refImg.asAndroidBitmap().getPixel(px, py)
+          if (android.graphics.Color.alpha(pixelInt) > 10) {
+            sampledColor = (0xFF000000L or (pixelInt.toLong() and 0x00FFFFFFL))
+          }
+        }
+      }
+    }
+
+    val finalColor = sampledColor ?: 0xFF131316L
+    applyActiveColor(finalColor, recordRecent = true)
+    _uiState.update {
+      it.copy(
+        isEyedropperActive = false,
+        isColorPickerOpen = true,
+        statusMessage = "Picked #${String.format("%06X", 0xFFFFFF and finalColor.toInt())}",
+      )
+    }
+  }
 
   fun setStrokeColor(argb: Long) {
     val s = _uiState.value

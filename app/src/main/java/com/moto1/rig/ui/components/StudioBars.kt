@@ -25,6 +25,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Redo
 import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.filled.AccessibilityNew
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AutoFixNormal
 import androidx.compose.material.icons.filled.BorderAll
 import androidx.compose.material.icons.filled.Check
@@ -55,6 +56,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.platform.testTag
@@ -67,11 +69,13 @@ import com.example.ui.theme.StudioBorder
 import com.example.ui.theme.StudioElevated
 import com.example.ui.theme.StudioMuted
 import com.example.ui.theme.StudioPanel
+import com.example.ui.theme.StudioRed
 import com.example.ui.theme.StudioTeal
 import com.example.ui.theme.StudioTealMuted
 import com.example.ui.theme.StudioText
 import com.example.ui.theme.StudioYellow
 import com.moto1.rig.model.ActiveTool
+import com.moto1.rig.model.ColorTarget
 import com.moto1.rig.model.EditorMode
 import com.moto1.rig.viewmodel.RigUiState
 
@@ -293,24 +297,39 @@ fun TopStudioBar(
 fun ContextToolBar(
   state: RigUiState,
   onSelectTool: (ActiveTool) -> Unit,
+  onOpenColorPicker: () -> Unit,
+  onToggleColorTarget: () -> Unit,
   onToggleSnap: () -> Unit,
   onBindToBones: () -> Unit,
   onOpenReferencePhoto: () -> Unit,
   onOpenSwitchLayer: () -> Unit,
   onConfirmYellowCheck: () -> Unit,
 ) {
+  val isDrawToolActive =
+    state.activeTool in
+      listOf(ActiveTool.PEN, ActiveTool.LINE, ActiveTool.RECTANGLE, ActiveTool.ELLIPSE, ActiveTool.FREEHAND)
+  val activeDisplayColorArgb =
+    if (state.activeColorTarget == ColorTarget.STROKE) state.strokeColorArgb else state.fillColorArgb
+  val rainbowBrush =
+    remember {
+      Brush.sweepGradient(
+        colors = listOf(Color.Red, Color.Yellow, Color.Green, Color.Cyan, Color.Blue, Color.Magenta, Color.Red),
+      )
+    }
+
   Row(
     modifier =
       Modifier
         .fillMaxWidth()
-        .height(40.dp)
+        .height(42.dp)
         .background(StudioPanel)
         .border(0.5.dp, StudioBorder)
         .horizontalScroll(rememberScrollState())
         .padding(horizontal = 6.dp),
     verticalAlignment = Alignment.CenterVertically,
-    horizontalArrangement = Arrangement.spacedBy(4.dp),
+    horizontalArrangement = Arrangement.spacedBy(5.dp),
   ) {
+    // 1. [Select]
     MiniToolIconButton(
       selected = state.activeTool == ActiveTool.SELECT,
       tag = "ctx_select_button",
@@ -319,20 +338,111 @@ fun ContextToolBar(
       Icon(Icons.Filled.NearMe, contentDescription = "Select", tint = it, modifier = Modifier.size(17.dp))
     }
 
+    // 2. [Draw]
     MiniToolIconButton(
-      selected = state.activeTool == ActiveTool.PEN,
+      selected = isDrawToolActive,
       tag = "ctx_pen_button",
       onClick = { onSelectTool(ActiveTool.PEN) },
     ) {
-      Icon(Icons.Filled.Edit, contentDescription = "Pen Tool", tint = it, modifier = Modifier.size(17.dp))
+      Icon(Icons.Filled.Edit, contentDescription = "Draw", tint = it, modifier = Modifier.size(17.dp))
     }
 
+    // 3. [Bones]
+    MiniToolIconButton(
+      selected = state.activeTool == ActiveTool.BONE,
+      tag = "ctx_bones_button",
+      onClick = { onSelectTool(ActiveTool.BONE) },
+    ) {
+      BoneGlyph(tint = it, modifier = Modifier.size(17.dp))
+    }
+
+    // 4. [Eraser]
     MiniToolIconButton(
       selected = state.activeTool == ActiveTool.ERASER,
       tag = "ctx_eraser_button",
       onClick = { onSelectTool(ActiveTool.ERASER) },
     ) {
       Icon(Icons.Filled.AutoFixNormal, contentDescription = "Eraser", tint = it, modifier = Modifier.size(17.dp))
+    }
+
+    // 5. [Colour Circle] (active Stroke or Fill color; tap to open Full Color Picker)
+    Box(
+      modifier =
+        Modifier
+          .size(28.dp)
+          .clip(CircleShape)
+          .background(if (activeDisplayColorArgb != null) Color(activeDisplayColorArgb) else Color(0xFF1F2937))
+          .border(
+            width = if (state.isColorPickerOpen) 2.2.dp else 1.6.dp,
+            color = if (state.isColorPickerOpen) StudioTeal else Color.White.copy(alpha = 0.85f),
+            shape = CircleShape,
+          )
+          .clickable(onClick = onOpenColorPicker)
+          .testTag("toolbar_color_circle"),
+      contentAlignment = Alignment.Center,
+    ) {
+      if (activeDisplayColorArgb == null) {
+        Canvas(modifier = Modifier.size(20.dp)) {
+          drawLine(
+            color = StudioRed,
+            start = Offset(2f, size.height - 2f),
+            end = Offset(size.width - 2f, 2f),
+            strokeWidth = 2.5f,
+          )
+        }
+      }
+    }
+
+    // 6. [Rainbow +] (tap to open Full Color Picker)
+    Box(
+      modifier =
+        Modifier
+          .size(28.dp)
+          .clip(CircleShape)
+          .background(brush = rainbowBrush)
+          .border(1.4.dp, StudioBorder, CircleShape)
+          .clickable(onClick = onOpenColorPicker)
+          .testTag("toolbar_rainbow_plus"),
+      contentAlignment = Alignment.Center,
+    ) {
+      Box(
+        modifier =
+          Modifier
+            .size(15.dp)
+            .clip(CircleShape)
+            .background(Color(0xCC111111)),
+        contentAlignment = Alignment.Center,
+      ) {
+        Icon(
+          imageVector = Icons.Filled.Add,
+          contentDescription = "Open Color Picker",
+          tint = Color.White,
+          modifier = Modifier.size(12.dp),
+        )
+      }
+    }
+
+    // 7. [Stroke/Fill toggle]
+    val isStrokeTarget = state.activeColorTarget == ColorTarget.STROKE
+    Box(
+      modifier =
+        Modifier
+          .height(28.dp)
+          .clip(RoundedCornerShape(7.dp))
+          .background(if (isStrokeTarget) StudioTealMuted else StudioYellow.copy(alpha = 0.16f))
+          .border(1.dp, if (isStrokeTarget) StudioTeal else StudioYellow, RoundedCornerShape(7.dp))
+          .clickable(onClick = onToggleColorTarget)
+          .padding(horizontal = 8.dp)
+          .testTag("toolbar_stroke_fill_toggle"),
+      contentAlignment = Alignment.Center,
+    ) {
+      Text(
+        text = if (isStrokeTarget) "Stroke" else "Fill",
+        color = if (isStrokeTarget) StudioTeal else StudioYellow,
+        fontSize = 11.sp,
+        fontWeight = FontWeight.Bold,
+        maxLines = 1,
+      )
     }
 
     // "#" Snap button
